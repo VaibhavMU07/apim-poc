@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vrent | {{ title or 'Secure Data Platform' }}</title><link rel="stylesheet" href="{{ url_for('static',filename='app.css') }}"></head>
+<body class="{% if session.get('role') in ['employee','admin'] %}employee-shell{% elif session.get('role') == 'vendor' %}vendor-shell{% else %}public-shell{% endif %}">
+<aside class="sidebar"><a class="brand" href="/"><span class="logo">V</span><span>VRENT<small>SECURE DATA PLATFORM</small></span></a>
+{% if session.get('role') in ['employee','admin'] %}
+<div class="navlabel">WORKSPACE</div><a href="/employee/dashboard">◈ &nbsp; Overview</a><a href="/vault">▣ &nbsp; Token vault</a><a href="/sales">▤ &nbsp; Sales & activity</a><a href="/campaigns">✧ &nbsp; Campaign studio</a><a href="/audit">◷ &nbsp; Audit trail</a><div class="navlabel">PLATFORM</div><a href="/vendor/login">♧ &nbsp; Vendor access</a>
+<div class="navbottom"><span class="user-chip">● &nbsp; Employee workspace</span><a href="/logout">↪ &nbsp; Sign out</a><span class="env">DEVELOPMENT ENVIRONMENT</span></div>
+{% elif session.get('role') == 'vendor' %}
+<div class="navlabel">PARTNER WORKSPACE</div><a href="/vendor">◈ &nbsp; Dashboard</a><a href="/vendor#tokenize">＋ &nbsp; Tokenize customer</a><a href="/vendor#bulk">⇧ &nbsp; Bulk upload</a><div class="navbottom"><span class="user-chip">● &nbsp; {{ session.get('vendor_id') }}</span><a href="/logout">↪ &nbsp; Sign out</a><span class="env">VENDOR ACCESS</span></div>
+{% else %}
+<div class="navlabel">GET STARTED</div><a href="/vendor/login">♧ &nbsp; Vendor sign-in</a><a href="/employee">▣ &nbsp; Employee sign-in</a><div class="navbottom"><span class="env">SECURE TOKENIZATION</span></div>
+{% endif %}</aside>
+<main class="main"><header class="topbar"><div><span class="crumb">Vrent / </span>{{ title or 'Overview' }}</div><div class="topright"><span class="dot"></span> Platform <b>Development</b></div></header>
+{% with messages=get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+{% block content %}{% endblock %}<footer class="footer">Vrent secure tokenization platform · Development environment — synthetic data only.</footer></main></body></html>
