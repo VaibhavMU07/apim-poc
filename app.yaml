@@ -1,0 +1,10 @@
+command:
+  - gunicorn
+  - --workers
+  - "2"
+  - --bind
+  - 0.0.0.0:$DATABRICKS_APP_PORT
+  - server:app
+env:
+  - name: VR_MODE
+    value: "azure"
