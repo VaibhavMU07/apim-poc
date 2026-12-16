@@ -1,0 +1,9 @@
+Flask>=3.1,<4
+gunicorn>=23,<24
+python-dotenv>=1.0
+argon2-cffi>=23.1
+cryptography>=44
+azure-identity>=1.17
+azure-keyvault-keys>=4.9
+databricks-sql-connector>=4.0
+databricks-sdk>=0.40

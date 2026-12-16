@@ -1,0 +1,304 @@
+
+import secrets
+from functools import wraps
+
+from flask import (
+    Blueprint,
+    request,
+    jsonify,
+    session,
+    redirect,
+    url_for,
+    flash,
+)
+from argon2 import PasswordHasher
+from argon2.exceptions import (
+    VerifyMismatchError,
+    VerificationError,
+    InvalidHashError,
+)
+
+from app.store import PeopleStore
+
+
+bp = Blueprint("routes", __name__)
+
+store = PeopleStore()
+hasher = PasswordHasher()
+
+
+# --------------------------------------------------
+# CSRF PROTECTION
+# --------------------------------------------------
+
+def csrf_token():
+    if "_csrf" not in session:
+        session["_csrf"] = secrets.token_urlsafe(32)
+
+    return session["_csrf"]
+
+
+@bp.app_context_processor
+def inject_csrf():
+    return {"csrf_token": csrf_token}
+
+
+def csrf_valid():
+    supplied = (
+        request.form.get("csrf_token")
+        or request.headers.get("X-CSRF-Token", "")
+    )
+
+    expected = session.get("_csrf", "")
+
+    return bool(
+        supplied
+        and expected
+        and secrets.compare_digest(supplied, expected)
+    )
+
+
+# --------------------------------------------------
+# AUTHENTICATION DECORATOR
+# --------------------------------------------------
+
+def authenticated(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+
+        if not session.get("user_id"):
+
+            if request.path.startswith("/api/"):
+                return jsonify({
+                    "error": "authentication_required"
+                }), 401
+
+            return redirect(url_for("login_page"))
+
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+# --------------------------------------------------
+# REGISTRATION
+# --------------------------------------------------
+
+@bp.post("/auth/register")
+def register():
+
+    if not csrf_valid():
+        return "Invalid form token", 400
+
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip().lower()
+    phone = request.form.get("phone", "").strip()
+    address = request.form.get("address", "").strip()
+
+    password = request.form.get("password", "")
+    confirm_password = request.form.get("confirm_password", "")
+
+    # Input validation
+    if (
+        not name
+        or len(name) > 150
+        or len(phone) > 30
+        or len(address) > 500
+        or not store.valid_email(email)
+        or len(password) < 12
+        or len(password) > 128
+        or password != confirm_password
+    ):
+        flash(
+            "Check your details. Use a valid email and "
+            "matching password of at least 12 characters."
+        )
+        return redirect(url_for("register_page"))
+
+    profile = {
+        "name": name,
+        "email": email,
+        "phone": phone,
+        "address": address,
+    }
+
+    # Check existing email
+    if store.email_exists(email):
+        flash("An account with this email already exists.")
+        return redirect(url_for("register_page"))
+
+    # Generate unique user ID
+    user_id = secrets.token_urlsafe(20)
+
+    # Hash password using Argon2id and save encrypted profile
+    password_hash = hasher.hash(password)
+
+    store.create_user(
+        user_id,
+        profile,
+        password_hash,
+    )
+
+    # Create authenticated session
+    session.clear()
+    session["user_id"] = user_id
+    session["_csrf"] = secrets.token_urlsafe(32)
+    session.permanent = True
+
+    return redirect(url_for("dashboard_page"))
+
+
+# --------------------------------------------------
+# LOGIN
+# --------------------------------------------------
+
+@bp.post("/auth/login")
+def login():
+
+    if not csrf_valid():
+        return "Invalid form token", 400
+
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password", "")
+
+    if not store.valid_email(email) or not password:
+        flash("Email or password is incorrect.")
+        return redirect(url_for("login_page"))
+
+    record = store.get_login_record(email)
+
+    if not record:
+        flash("Email or password is incorrect.")
+        return redirect(url_for("login_page"))
+
+    try:
+        hasher.verify(
+            record["password_hash"],
+            password,
+        )
+
+    except (
+        VerifyMismatchError,
+        VerificationError,
+        InvalidHashError,
+    ):
+        flash("Email or password is incorrect.")
+        return redirect(url_for("login_page"))
+
+    # Upgrade password hash when Argon2 parameters change
+    if hasher.check_needs_rehash(record["password_hash"]):
+        store.update_password_hash(
+            record["user_id"],
+            hasher.hash(password),
+        )
+
+    # Regenerate authenticated session
+    session.clear()
+    session["user_id"] = record["user_id"]
+    session["_csrf"] = secrets.token_urlsafe(32)
+    session.permanent = True
+
+    return redirect(url_for("dashboard_page"))
+
+
+# --------------------------------------------------
+# GET CURRENT USER PROFILE
+# --------------------------------------------------
+
+@bp.get("/api/v1/me")
+@authenticated
+def me():
+
+    profile = store.get_profile(session["user_id"])
+
+    return jsonify(profile)
+
+
+# --------------------------------------------------
+# UPDATE CURRENT USER PROFILE
+# --------------------------------------------------
+
+@bp.put("/api/v1/me")
+@authenticated
+def update_me():
+
+    if not csrf_valid():
+        return jsonify({
+            "error": "csrf_failed"
+        }), 400
+
+    data = request.get_json(silent=True) or {}
+
+    allowed_fields = {
+        "name",
+        "phone",
+        "address",
+    }
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "error": "invalid_request"
+        }), 400
+
+    if set(data) - allowed_fields:
+        return jsonify({
+            "error": "unsupported_fields"
+        }), 400
+
+    profile = store.get_profile(session["user_id"])
+
+    for key, value in data.items():
+
+        if not isinstance(value, str):
+            return jsonify({
+                "error": "invalid_field_value",
+                "field": key,
+            }), 400
+
+        value = value.strip()
+
+        limits = {
+            "name": 150,
+            "phone": 30,
+            "address": 500,
+        }
+
+        if len(value) > limits[key]:
+            return jsonify({
+                "error": "field_too_long",
+                "field": key,
+            }), 400
+
+        if key == "name" and not value:
+            return jsonify({
+                "error": "name_required"
+            }), 400
+
+        profile[key] = value
+
+    # Re-encrypt profile and update Databricks record
+    store.update_profile(
+        session["user_id"],
+        profile,
+    )
+
+    return jsonify({
+        "message": "Profile updated successfully"
+    })
+
+
+# --------------------------------------------------
+# LOGOUT
+# --------------------------------------------------
+
+@bp.post("/auth/logout")
+@authenticated
+def logout():
+
+    if not csrf_valid():
+        return "Invalid form token", 400
+
+    session.clear()
+
+    return redirect(url_for("login_page"))
+
