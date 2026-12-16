@@ -5,8 +5,22 @@ command:
   - --bind
   - 0.0.0.0:$DATABRICKS_APP_PORT
   - server:app
+
 env:
   - name: VR_MODE
     value: "azure"
-  - name: EMAIL_LOOKUP_KEY
-    value: "e471bf0639cadab58c420253c088bba7e681741dfb582386d0ad6853c54b5707"
+
+  - name: AZURE_TENANT_ID
+    valueFrom: azure-tenant-id
+
+  - name: AZURE_CLIENT_ID
+    valueFrom: azure-client-id
+
+  - name: AZURE_CLIENT_SECRET
+    valueFrom: azure-client-secret
+
+  - name: MANAGED_HSM_URL
+    value: "https://hsm-poc-v.managedhsm.azure.net/"
+
+  - name: MANAGED_HSM_KEY_NAME
+    value: "vrent-dek-key"
