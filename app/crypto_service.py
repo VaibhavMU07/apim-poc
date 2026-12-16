@@ -5,7 +5,7 @@ import base64
 import secrets
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from azure.identity import DefaultAzureCredential
+from azure.identity import ClientSecretCredential
 from azure.keyvault.keys import KeyClient
 from azure.keyvault.keys.crypto import CryptographyClient, KeyWrapAlgorithm
 
