@@ -8,3 +8,5 @@ command:
 env:
   - name: VR_MODE
     value: "azure"
+  - name: EMAIL_LOOKUP_KEY
+    value: "e471bf0639cadab58c420253c088bba7e681741dfb582386d0ad6853c54b5707"
