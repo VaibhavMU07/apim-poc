@@ -1,0 +1,609 @@
+
+{% extends "base.html" %}
+{% block title %}PeopleCore · Customer Overview{% endblock %}
+
+{% block content %}
+<main class="pc-app">
+
+    <aside class="pc-side">
+        <a href="/dashboard" class="pc-logo">
+            <b>P</b> PeopleCore<span>.</span>
+        </a>
+
+        <div class="pc-user">
+            <div class="pc-user-avatar">{{ profile.name[:1]|upper }}</div>
+            <div>
+                <strong>{{ profile.name }}</strong>
+                <small>Customer account</small>
+            </div>
+        </div>
+
+        <small class="pc-menu-label">CUSTOMER PORTAL</small>
+
+        <nav class="pc-menu">
+            <button class="pc-link active" data-section="overview">⌂ <span>Overview</span></button>
+            <button class="pc-link" data-section="transactions">↔ <span>Transactions</span></button>
+            <button class="pc-link" data-section="profile">◎ <span>Personal details</span></button>
+            <button class="pc-link" data-section="activities">◷ <span>Activity history</span></button>
+            <button class="pc-link" data-section="notifications">♧ <span>Notifications</span></button>
+            <button class="pc-link" data-section="support">✉ <span>Support centre</span></button>
+        </nav>
+
+        <div class="pc-side-help">
+            <strong>Need help?</strong>
+            <p>Our support centre is available for your account questions.</p>
+            <button data-goto="support">Contact support</button>
+        </div>
+
+        <div class="pc-side-footer">
+            <span>Secure customer portal</span>
+            <small>PeopleCore · 2026</small>
+        </div>
+    </aside>
+
+    <div class="pc-workspace">
+
+        <header class="pc-toolbar">
+            <div class="pc-breadcrumb">Customer Portal / <strong id="pc-current-page">Overview</strong></div>
+
+            <div class="pc-toolbar-right">
+                <input id="pc-global-search" placeholder="Search transactions..." aria-label="Search transactions">
+
+                <button class="pc-icon-button" data-goto="notifications" aria-label="Notifications">
+                    ♧
+                </button>
+
+                <div class="pc-toolbar-avatar">{{ profile.name[:1]|upper }}</div>
+            </div>
+        </header>
+
+        <div class="pc-content">
+
+            <input type="hidden" id="csrf-token" value="{{ csrf_token() }}">
+
+            <div id="pc-message" class="pc-message" hidden></div>
+
+            <!-- OVERVIEW -->
+            <section class="pc-section" id="section-overview">
+
+                <div class="pc-welcome">
+                    <div>
+                        <small>PEOPLECORE CUSTOMER EXPERIENCE</small>
+                        <h1>Welcome back, {{ profile.name.split(' ')[0] }}.</h1>
+                        <p>Here's an overview of your account and recent activity.</p>
+                    </div>
+                    <div class="pc-welcome-avatar">{{ profile.name[:1]|upper }}</div>
+                </div>
+
+                <div class="pc-stats">
+
+                    <article class="pc-stat-card">
+                        <div class="pc-stat-top">
+                            <span>Account status</span>
+                            <b class="pc-stat-icon">✓</b>
+                        </div>
+                        <h2>Active</h2>
+                        <small>Your customer account is operational.</small>
+                    </article>
+
+                    <article class="pc-stat-card">
+                        <div class="pc-stat-top">
+                            <span>Transactions</span>
+                            <b class="pc-stat-icon">↔</b>
+                        </div>
+                        <h2 id="stat-transactions">—</h2>
+                        <small>Recorded transactions</small>
+                    </article>
+
+                    <article class="pc-stat-card">
+                        <div class="pc-stat-top">
+                            <span>Notifications</span>
+                            <b class="pc-stat-icon">♧</b>
+                        </div>
+                        <h2 id="stat-notifications">—</h2>
+                        <small>Unread notifications</small>
+                    </article>
+
+                    <article class="pc-stat-card">
+                        <div class="pc-stat-top">
+                            <span>Security</span>
+                            <b class="pc-stat-icon">◇</b>
+                        </div>
+                        <h2>Protected</h2>
+                        <small>Encrypted profile storage</small>
+                    </article>
+
+                </div>
+
+                <div class="pc-section-heading">
+                    <div>
+                        <small>YOUR PEOPLECORE SPACE</small>
+                        <h2>Quick actions</h2>
+                    </div>
+                </div>
+
+                <div class="pc-quick-grid">
+
+                    <button class="pc-quick-card" data-goto="transactions">
+                        <span class="pc-quick-icon">↔</span>
+                        <strong>Transactions</strong>
+                        <small>Review your account records</small>
+                        <span class="pc-quick-arrow">→</span>
+                    </button>
+
+                    <button class="pc-quick-card" data-goto="profile">
+                        <span class="pc-quick-icon">◎</span>
+                        <strong>Personal details</strong>
+                        <small>Manage your information</small>
+                        <span class="pc-quick-arrow">→</span>
+                    </button>
+
+                    <button class="pc-quick-card" data-goto="support">
+                        <span class="pc-quick-icon">✉</span>
+                        <strong>Customer support</strong>
+                        <small>Submit a support request</small>
+                        <span class="pc-quick-arrow">→</span>
+                    </button>
+
+                </div>
+
+                <div class="pc-lower-grid">
+
+                    <div class="pc-white-card">
+                        <div class="pc-card-heading">
+                            <div>
+                                <small>ACCOUNT ACTIVITY</small>
+                                <h2>Recent transactions</h2>
+                            </div>
+                            <button data-goto="transactions" class="pc-view-link">View all →</button>
+                        </div>
+                        <div id="overview-transactions" class="pc-data-list">
+                            Loading transactions...
+                        </div>
+                    </div>
+
+                    <div class="pc-white-card pc-security-card">
+                        <div class="pc-security-symbol">◇</div>
+                        <small>YOUR SECURITY</small>
+                        <h2>Your privacy matters.</h2>
+                        <p>Your profile is encrypted before storage. Your account information is available only through authenticated access.</p>
+                        <button data-goto="profile" class="pc-view-link">Review profile →</button>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- PROFILE -->
+            <section class="pc-section" id="section-profile" hidden>
+                <div class="pc-page-heading">
+                    <small>ACCOUNT MANAGEMENT</small>
+                    <h1>Personal details</h1>
+                    <p>Review and update your customer information.</p>
+                </div>
+
+                <div class="pc-white-card">
+                    <form id="profile-form" class="pc-form">
+                        <label>Full name</label>
+                        <input name="name" maxlength="150" required value="{{ profile.name }}">
+
+                        <label>Email address</label>
+                        <input value="{{ profile.email }}" disabled>
+
+                        <label>Phone number</label>
+                        <input name="phone" maxlength="30" value="{{ profile.phone or '' }}">
+
+                        <label>Address</label>
+                        <textarea name="address" maxlength="500">{{ profile.address or '' }}</textarea>
+
+                        <button class="pc-action-button" type="submit">Save changes</button>
+                    </form>
+                </div>
+            </section>
+
+            <!-- TRANSACTIONS -->
+            <section class="pc-section" id="section-transactions" hidden>
+                <div class="pc-page-heading">
+                    <small>ACCOUNT MANAGEMENT</small>
+                    <h1>Transactions</h1>
+                    <p>Review your recorded account transactions.</p>
+                </div>
+
+                <div class="pc-white-card">
+                    <h2>Transaction history</h2>
+                    <input id="transaction-search" placeholder="Search transactions...">
+                    <div id="transactions-list" class="pc-data-list">Loading...</div>
+                </div>
+
+                <div class="pc-white-card">
+                    <h2>Create demonstration transaction</h2>
+                    <p>This is a simulated record. It does not transfer money.</p>
+
+                    <form id="demo-transaction-form" class="pc-form">
+                        <label>Description</label>
+                        <input name="description" maxlength="200" required>
+
+                        <label>Transaction type</label>
+                        <select name="transaction_type">
+                            <option value="Credit">Credit</option>
+                            <option value="Debit">Debit</option>
+                            <option value="Demo">Demo</option>
+                        </select>
+
+                        <label>Amount</label>
+                        <input name="amount" type="number" min="0.01" max="100000" step="0.01" required>
+
+                        <button class="pc-action-button" type="submit">Create demo record</button>
+                    </form>
+                </div>
+            </section>
+
+            <!-- ACTIVITIES -->
+            <section class="pc-section" id="section-activities" hidden>
+                <div class="pc-page-heading">
+                    <small>SECURITY AND ACCOUNT HISTORY</small>
+                    <h1>Activity history</h1>
+                    <p>Review recorded activity associated with your account.</p>
+                </div>
+
+                <div class="pc-white-card">
+                    <div id="activities-list" class="pc-data-list">Loading...</div>
+                </div>
+            </section>
+
+            <!-- NOTIFICATIONS -->
+            <section class="pc-section" id="section-notifications" hidden>
+                <div class="pc-page-heading">
+                    <small>ACCOUNT UPDATES</small>
+                    <h1>Notifications</h1>
+                    <p>Review your customer notifications.</p>
+                </div>
+
+                <div class="pc-white-card">
+                    <div id="notifications-list" class="pc-data-list">Loading...</div>
+                </div>
+            </section>
+
+            <!-- SUPPORT -->
+            <section class="pc-section" id="section-support" hidden>
+                <div class="pc-page-heading">
+                    <small>CUSTOMER SERVICE</small>
+                    <h1>Support centre</h1>
+                    <p>We are here to help with your account questions.</p>
+                </div>
+
+                <div class="pc-white-card">
+                    <h2>Create a support request</h2>
+                    <form id="support-form" class="pc-form">
+                        <label>Subject</label>
+                        <input name="subject" maxlength="150" required>
+
+                        <label>Description</label>
+                        <textarea name="description" maxlength="3000" required></textarea>
+
+                        <button class="pc-action-button" type="submit">Submit request</button>
+                    </form>
+                </div>
+
+                <div class="pc-white-card">
+                    <h2>Your support requests</h2>
+                    <div id="tickets-list" class="pc-data-list">Loading...</div>
+                </div>
+            </section>
+
+        </div>
+
+        <footer class="pc-footer">
+            © 2026 PeopleCore · Secure customer experience
+        </footer>
+
+    </div>
+
+</main>
+
+<script>
+(() => {
+    const csrf = document.getElementById("csrf-token").value;
+    const messageBox = document.getElementById("pc-message");
+
+    const endpoints = {
+        activities: "/api/v1/activities",
+        transactions: "/api/v1/transactions",
+        notifications: "/api/v1/notifications",
+        tickets: "/api/v1/support/tickets"
+    };
+
+    function message(text, error = false) {
+        messageBox.hidden = false;
+        messageBox.textContent = text;
+        messageBox.classList.toggle("error", error);
+    }
+
+    async function api(url, options = {}) {
+        const headers = {
+            "Accept": "application/json",
+            ...(options.headers || {})
+        };
+
+        if (options.method && options.method !== "GET") {
+            headers["Content-Type"] = "application/json";
+            headers["X-CSRF-Token"] = csrf;
+        }
+
+        const response = await fetch(url, {
+            ...options,
+            headers,
+            credentials: "same-origin"
+        });
+
+        if (response.status === 401) {
+            window.location.href = "/login";
+            throw new Error("Your session has expired.");
+        }
+
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+            throw new Error(data.error || "Request failed.");
+        }
+
+        return data;
+    }
+
+    function element(tag, className, text) {
+        const item = document.createElement(tag);
+        if (className) item.className = className;
+        item.textContent = text ?? "";
+        return item;
+    }
+
+    function renderList(containerId, rows, fields, emptyMessage) {
+        const container = document.getElementById(containerId);
+        container.replaceChildren();
+
+        if (!Array.isArray(rows) || rows.length === 0) {
+            container.append(element("p", "pc-empty", emptyMessage));
+            return;
+        }
+
+        rows.forEach(row => {
+            const card = element("div", "pc-list-item");
+
+            fields.forEach(field => {
+                const value = row[field];
+                if (value === null || value === undefined || value === "") return;
+
+                card.append(element(
+                    "p",
+                    "",
+                    `${field.replaceAll("_", " ")}: ${value}`
+                ));
+            });
+
+            container.append(card);
+        });
+    }
+
+    async function loadTransactions(search = "") {
+        const url = new URL(endpoints.transactions, window.location.origin);
+        if (search) url.searchParams.set("search", search);
+
+        const rows = await api(url.pathname + url.search);
+
+        renderList(
+            "transactions-list",
+            rows,
+            ["reference_number", "description", "transaction_type", "amount", "currency", "status", "transaction_date"],
+            "No transactions available."
+        );
+
+        renderList(
+            "overview-transactions",
+            rows.slice(0, 5),
+            ["reference_number", "description", "transaction_type", "amount", "currency", "status"],
+            "No transactions recorded yet."
+        );
+
+        document.getElementById("stat-transactions").textContent = rows.length;
+    }
+
+    async function loadActivities() {
+        const rows = await api(endpoints.activities);
+
+        renderList(
+            "activities-list",
+            rows,
+            ["activity_type", "description", "created_at"],
+            "No activities recorded yet."
+        );
+    }
+
+    async function loadNotifications() {
+        const rows = await api(endpoints.notifications);
+        const container = document.getElementById("notifications-list");
+
+        container.replaceChildren();
+
+        const unread = rows.filter(row =>
+            row.is_read === false || row.is_read === 0
+        ).length;
+
+        document.getElementById("stat-notifications").textContent = unread;
+
+        if (!rows.length) {
+            container.append(element("p", "pc-empty", "No notifications available."));
+            return;
+        }
+
+        rows.forEach(row => {
+            const card = element("div", "pc-list-item");
+            card.append(element("h3", "", row.title));
+            card.append(element("p", "", row.message || ""));
+            card.append(element("small", "", row.created_at || ""));
+
+            if (row.is_read === false || row.is_read === 0) {
+                const button = element("button", "pc-action-button", "Mark as read");
+
+                button.addEventListener("click", async () => {
+                    try {
+                        await api(
+                            `/api/v1/notifications/${encodeURIComponent(row.notification_id)}/read`,
+                            { method: "POST", body: "{}" }
+                        );
+
+                        await loadNotifications();
+                    } catch (error) {
+                        message(error.message, true);
+                    }
+                });
+
+                card.append(button);
+            }
+
+            container.append(card);
+        });
+    }
+
+    async function loadTickets() {
+        const rows = await api(endpoints.tickets);
+
+        renderList(
+            "tickets-list",
+            rows,
+            ["subject", "description", "status", "priority", "created_at"],
+            "No support requests yet."
+        );
+    }
+
+    function showSection(section) {
+        document.querySelectorAll(".pc-section").forEach(item => {
+            item.hidden = item.id !== `section-${section}`;
+        });
+
+        document.querySelectorAll(".pc-link").forEach(button => {
+            button.classList.toggle("active", button.dataset.section === section);
+        });
+
+        const names = {
+            overview: "Overview",
+            profile: "Personal details",
+            transactions: "Transactions",
+            activities: "Activity history",
+            notifications: "Notifications",
+            support: "Support centre"
+        };
+
+        document.getElementById("pc-current-page").textContent =
+            names[section] || "Overview";
+
+        const loaders = {
+            overview: () => Promise.all([
+                loadTransactions(),
+                loadNotifications()
+            ]),
+            transactions: () => loadTransactions(),
+            activities: () => loadActivities(),
+            notifications: () => loadNotifications(),
+            support: () => loadTickets()
+        };
+
+        if (loaders[section]) {
+            loaders[section]().catch(error => message(error.message, true));
+        }
+
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    document.querySelectorAll(".pc-link").forEach(button => {
+        button.addEventListener("click", () => {
+            showSection(button.dataset.section);
+        });
+    });
+
+    document.querySelectorAll("[data-goto]").forEach(button => {
+        button.addEventListener("click", () => {
+            showSection(button.dataset.goto);
+        });
+    });
+
+    document.getElementById("profile-form").addEventListener("submit", async event => {
+        event.preventDefault();
+
+        const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+
+        try {
+            await api("/api/v1/me", {
+                method: "PUT",
+                body: JSON.stringify(payload)
+            });
+
+            message("Profile updated successfully.");
+        } catch (error) {
+            message(error.message, true);
+        }
+    });
+
+    document.getElementById("demo-transaction-form").addEventListener("submit", async event => {
+        event.preventDefault();
+
+        const formElement = event.currentTarget;
+        const form = new FormData(formElement);
+
+        try {
+            await api("/api/v1/demo/transactions", {
+                method: "POST",
+                body: JSON.stringify({
+                    description: form.get("description"),
+                    transaction_type: form.get("transaction_type"),
+                    amount: form.get("amount")
+                })
+            });
+
+            formElement.reset();
+            message("Demonstration transaction created.");
+            await loadTransactions();
+        } catch (error) {
+            message(error.message, true);
+        }
+    });
+
+    document.getElementById("support-form").addEventListener("submit", async event => {
+        event.preventDefault();
+
+        const formElement = event.currentTarget;
+        const form = new FormData(formElement);
+
+        try {
+            await api(endpoints.tickets, {
+                method: "POST",
+                body: JSON.stringify({
+                    subject: form.get("subject"),
+                    description: form.get("description")
+                })
+            });
+
+            formElement.reset();
+            message("Support request submitted.");
+            await loadTickets();
+        } catch (error) {
+            message(error.message, true);
+        }
+    });
+
+    document.getElementById("transaction-search").addEventListener("input", event => {
+        loadTransactions(event.target.value.trim()).catch(error => message(error.message, true));
+    });
+
+    document.getElementById("pc-global-search").addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+            showSection("transactions");
+            document.getElementById("transaction-search").value = event.target.value;
+            loadTransactions(event.target.value.trim()).catch(error => message(error.message, true));
+        }
+    });
+
+    showSection("overview");
+})();
+</script>
+{% endblock %}
+

@@ -1,66 +1,37 @@
-# Vrent Platform v3 — VM-first lab package
+# PeopleCore — App Service ready starter
 
-This package is a consolidated development foundation for the Vrent workflow:
-- Vendor portal with local demo sign-in, individual and CSV tokenization
-- APIM-facing vendor APIs for tokenize, detokenize, sales and ingestion
-- AES-256-GCM encryption with per-record DEKs and local development KEK wrapping
-- Optional Azure Managed HSM wrap/unwrap adapter
-- Local SQLite lab store plus optional Cosmos DB vault document persistence
-- Internal employee console for vault, sales, consent, campaigns and audit
-- Optional Databricks Jobs, Event Hubs, Redis and email/WhatsApp provider adapters
-- Databricks notebook starter files
+## Architecture
+Public browser -> APIM -> Azure App Service (Flask) -> Managed HSM and Databricks Delta.
 
-## Important truth about this package
-This is a runnable lab foundation, not a production-certified complete platform. Local SQLite is the lab system of record. Cosmos persistence is an integration adapter and must be made authoritative before production. Managed HSM is used only when HSM_KEY_ID and managed identity permissions are configured. Databricks notebooks are starter workflows and require workspace table/schema/job configuration. Employee Entra OIDC and vendor Entra External ID/OIDC portal sign-in, plus APIM policies, must be configured before Azure deployment. Real email/WhatsApp delivery must be separately configured and tested with consent and compliance controls. Redis is optional and not yet required by app routes.
+The code is portable: develop on Ubuntu and deploy the same Flask/Gunicorn app to Azure App Service Linux.
 
-## Run on Ubuntu VM
-```bash
-sudo apt update
-sudo apt install -y python3-venv python3-pip unzip git
-mkdir -p ~/vrent-platform
-cd ~/vrent-platform
-unzip -o vrent-platform-v3.zip
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-python -c "from server import app; print(app.url_map)"
-gunicorn --workers 2 --bind 127.0.0.1:8002 server:app
-```
-Open through SSH tunnel or configure a reverse proxy. Do not expose the development server directly to the internet.
+## Local setup
+1. `cp .env.example .env`
+2. Generate secrets:
+   - `python -c "import secrets; print(secrets.token_hex(32))"` for FLASK_SECRET_KEY.
+   - `python -c "import secrets; print(secrets.token_hex(32))"` for EMAIL_LOOKUP_KEY.
+   - `python -c "import os,base64; print(base64.b64encode(os.urandom(32)).decode())"` for LOCAL_DEV_WRAP_KEY.
+3. Install: `python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`
+4. Set local Databricks workspace host, SQL warehouse HTTP path, OAuth M2M service principal client ID/secret and table name.
+5. Run SQL in `sql/create_peoplecore_table.sql`.
+6. Run: `gunicorn --bind 0.0.0.0:8000 server:app`
+7. Browse `/register`.
 
-## Test locally
-```bash
-curl http://127.0.0.1:8002/health
-curl -X POST http://127.0.0.1:8002/api/v1/tokenize \
- -H 'Content-Type: application/json' \
- -H 'X-Vrent-Vendor: demo-vendor' \
- -d '{"mobile":"9000000001","consent":true}'
-```
-Local `VR_MODE=dev` uses demo vendor identity. Do not use real customer information.
+## Azure App Service
+- Create Linux App Service with a supported Python runtime.
+- Deploy this repository or ZIP.
+- Set startup command to `bash startup.sh` or `gunicorn --bind 0.0.0.0:8000 --workers 2 --timeout 120 server:app`.
+- Configure all environment variables in App Service Configuration, not in source code.
+- Enable system-assigned Managed Identity.
+- Configure `MANAGED_HSM_URL` and `MANAGED_HSM_KEY_NAME`; set `LOCAL_DEV_CRYPTO=false`; remove `LOCAL_DEV_WRAP_KEY`.
+- Assign the App Service identity the required Managed HSM Crypto User permissions for the KEK.
+- Configure HTTPS and set `SESSION_COOKIE_SECURE=true`.
 
-## Git
-```bash
-git init
-git add .
-git commit -m "Build Vrent platform lab v3"
-git branch -M main
-git remote add origin https://github.com/ORG/vrent-platform.git
-git push -u origin main
-```
-Do not commit `.env`, tokens, certificates, HSM security-domain files or credentials.
+## Databricks authentication
+This starter uses Databricks OAuth M2M via the documented Databricks SDK `Config` and `oauth_service_principal` credential provider for the SQL connector. Configure a Databricks service principal and store its OAuth secret in App Service Configuration or Key Vault. This is separate from Azure Managed Identity used for HSM. Do not assume App Service Managed Identity automatically authenticates to Databricks SQL.
 
-## Databricks Apps
-Upload this project root to the new Databricks workspace or connect the Git repository. Configure App resources/secrets and `app.yaml`. Use a supported private connectivity design for Cosmos/HSM/Event Hubs. App source must contain `server.py`, `vrent_app/`, `templates/`, `static/`, `jobs/`, `requirements.txt`, `app.yaml`.
+## APIM
+Import/register the PeopleCore API operations, configure App Service as backend, attach `apim/policy.xml` at the API scope and replace the placeholders. Ensure APIM forwards cookies and Set-Cookie headers for the Flask session. Configure the frontend to use the APIM public base URL if the browser calls APIs directly. The current server-rendered pages use same-origin form posts; when APIM fronts the whole site, route all paths including `/login`, `/register`, `/dashboard`, `/auth/*`, `/api/*`, `/static/*` and `/health`.
 
-## Main routes
-- `/` dashboard
-- `/vendor` vendor portal
-- `/vault` employee vault
-- `/sales` employee sales ledger
-- `/campaigns` employee campaign console
-- `/audit` employee audit
-- `/employee` employee sign-in information
-- `/api/v1/tokenize`, `/api/v1/detokenize`, `/api/v1/sale`, `/api/v1/ingestion`
-
-See `docs/` before configuring APIM and Azure integrations.
+## Security and production gaps
+This is a starter, not a production-certified identity platform. Before public launch add email verification, password reset, login rate limiting and lockout, bot protection, account uniqueness with transactional guarantees, audit logging, backups, monitoring, privacy/retention policy, key rotation and security testing. Delta is analytical storage and is not an ideal transactional user-account database at high concurrency. For robust production identity registration, consider Azure SQL/PostgreSQL for account/auth metadata and Delta for encrypted application records. Never log plaintext profile data, passwords, or DEKs.

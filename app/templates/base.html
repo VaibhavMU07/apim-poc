@@ -1,0 +1,48 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}PeopleCore{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<header class="top">
+    <a class="brand" href="/">
+        <b>P</b> peoplecore<span>.</span>
+    </a>
+
+    <div class="topright">
+        <i></i>
+        Secure customer portal
+
+        {% if session.get('user_id') %}
+        <form method="post" action="{{ url_for('routes.logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="textbtn" type="submit">Sign out</button>
+        </form>
+        {% endif %}
+    </div>
+</header>
+
+{% with msgs = get_flashed_messages() %}
+    {% if msgs %}
+        <div class="messages">
+            {% for m in msgs %}
+                <p>{{ m }}</p>
+            {% endfor %}
+        </div>
+    {% endif %}
+{% endwith %}
+
+{% block content %}{% endblock %}
+
+<footer>
+    © 2026 PeopleCore · Your information, handled with care
+</footer>
+
+</body>
+</html>
+
