@@ -1,107 +1,239 @@
-"""Vrent envelope encryption. AES-256-GCM data encryption; Managed HSM RSA-OAEP-256 KEK wrapping."""
-import os, base64, hashlib, hmac, json, secrets
+
+"""Vrent envelope encryption.
+
+Data encryption: AES-256-GCM.
+Key encryption: Azure Managed HSM RSA-OAEP-256.
+No local plaintext or SQLite encryption fallback.
+"""
+
+import os
+import json
+import base64
+import hashlib
+import hmac
+import secrets
+
 from functools import lru_cache
+
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
-def _b64(value: bytes) -> str:
+def _b64encode(value):
     return base64.b64encode(value).decode("ascii")
 
 
-def _unb64(value: str) -> bytes:
-    return base64.b64decode(value, validate=True)
+def _b64decode(value):
+    return base64.b64decode(value)
 
 
-class CryptoService:
-    def __init__(self):
-        self.hsm_url = os.getenv("MANAGED_HSM_URL", "").rstrip("/")
-        self.key_name = os.getenv("MANAGED_HSM_KEY_NAME", "")
-        self.local_mode = os.getenv("LOCAL_DEV_CRYPTO", "false").lower() == "true"
-        self.credential = self.key_client = None
-        if self.local_mode:
-            raw = os.getenv("LOCAL_DEV_WRAP_KEY", "")
-            if not raw:
-                raise RuntimeError("LOCAL_DEV_CRYPTO=true requires LOCAL_DEV_WRAP_KEY (base64 32 bytes)")
-            self.local_key = _unb64(raw)
-            if len(self.local_key) != 32:
-                raise RuntimeError("LOCAL_DEV_WRAP_KEY must decode to 32 bytes")
-        else:
-            if not self.hsm_url or not self.key_name:
-                raise RuntimeError("MANAGED_HSM_URL and MANAGED_HSM_KEY_NAME are required")
-            from azure.identity import ClientSecretCredential, DefaultAzureCredential
-            tenant, client, secret = (os.getenv("AZURE_TENANT_ID"), os.getenv("AZURE_CLIENT_ID"), os.getenv("AZURE_CLIENT_SECRET"))
-            if tenant and client and secret:
-                self.credential = ClientSecretCredential(tenant, client, secret)
-            else:
-                # Databricks App's Azure/workload identity may be used if configured for this resource.
-                self.credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
-            from azure.keyvault.keys import KeyClient
-            self.key_client = KeyClient(vault_url=self.hsm_url, credential=self.credential)
+@lru_cache(maxsize=1)
+def _credential():
+    from azure.identity import ClientSecretCredential
 
-    def _wrap(self, dek):
-        if self.local_mode:
-            nonce = secrets.token_bytes(12)
-            return _b64(AESGCM(self.local_key).encrypt(nonce, dek, None)), _b64(nonce), "LOCAL-DEV-ONLY"
-        from azure.keyvault.keys.crypto import CryptographyClient, KeyWrapAlgorithm
-        key = self.key_client.get_key(self.key_name)
-        result = CryptographyClient(key, self.credential).wrap_key(KeyWrapAlgorithm.rsa_oaep_256, dek)
-        return _b64(result.encrypted_key), "", result.key_id
+    tenant_id = os.environ["AZURE_TENANT_ID"]
+    client_id = os.environ["AZURE_CLIENT_ID"]
+    client_secret = os.environ["AZURE_CLIENT_SECRET"]
 
-    def _unwrap(self, wrapped_dek, dek_nonce, key_id):
-        wrapped = _unb64(wrapped_dek)
-        if key_id == "LOCAL-DEV-ONLY":
-            return AESGCM(self.local_key).decrypt(_unb64(dek_nonce), wrapped, None)
-        from azure.keyvault.keys.crypto import CryptographyClient, KeyWrapAlgorithm
-        parts = key_id.rstrip("/").split("/")
-        version = parts[-1] if len(parts) >= 2 else None
-        key = self.key_client.get_key(self.key_name, version=version)
-        return CryptographyClient(key, self.credential).unwrap_key(KeyWrapAlgorithm.rsa_oaep_256, wrapped).key
-
-    def fingerprint(self, value, vendor_id):
-        key = os.getenv("FINGERPRINT_HMAC_KEY", "")
-        if not key:
-            if not self.local_mode:
-                raise RuntimeError("FINGERPRINT_HMAC_KEY must be configured in Azure mode")
-            key = os.getenv("FLASK_SECRET", "local-only-change-me")
-        msg = f"{vendor_id}:{value}".encode()
-        return hmac.new(key.encode(), msg, hashlib.sha256).hexdigest()
-
-    def encrypt_value(self, value, token):
-        dek = secrets.token_bytes(32)
-        nonce = secrets.token_bytes(12)
-        ciphertext = AESGCM(dek).encrypt(nonce, str(value).encode(), token.encode())
-        wrapped, dek_nonce, key_id = self._wrap(dek)
-        return {"ciphertext": _b64(ciphertext), "nonce": _b64(nonce), "wrapped_dek": wrapped,
-                "dek_nonce": dek_nonce, "key_id": key_id, "encryption_algorithm": "AES-256-GCM+RSA-OAEP-256"}
-
-    def decrypt_value(self, record):
-        dek = self._unwrap(record["wrapped_dek"], record.get("dek_nonce", ""), record["key_id"])
-        return AESGCM(dek).decrypt(_unb64(record["nonce"]), _unb64(record["ciphertext"]), record["token"].encode()).decode()
-
-    def encrypt_profile(self, profile):
-        token = profile.get("token") or secrets.token_hex(16)
-        encrypted = self.encrypt_value(json.dumps(profile, separators=(",", ":")), token)
-        return {"encrypted_profile": encrypted["ciphertext"], "profile_nonce": encrypted["nonce"],
-                "wrapped_dek": encrypted["wrapped_dek"], "dek_nonce": encrypted["dek_nonce"],
-                "key_id": encrypted["key_id"], "encryption_algorithm": encrypted["encryption_algorithm"]}
-
-    def decrypt_profile(self, record):
-        plain = self.decrypt_value({"token": record["token"], "ciphertext": record["encrypted_profile"],
-                                    "nonce": record["profile_nonce"], "wrapped_dek": record["wrapped_dek"],
-                                    "dek_nonce": record["dek_nonce"], "key_id": record["key_id"]})
-        return json.loads(plain)
+    return ClientSecretCredential(
+        tenant_id=tenant_id,
+        client_id=client_id,
+        client_secret=client_secret,
+    )
 
 
-_service = None
+@lru_cache(maxsize=1)
+def _key_client():
+    from azure.keyvault.keys import KeyClient
 
-def _svc():
-    global _service
-    if _service is None:
-        _service = CryptoService()
-    return _service
+    hsm_url = os.environ["MANAGED_HSM_URL"]
 
-def fingerprint(value, vendor_id): return _svc().fingerprint(value, vendor_id)
-def encrypt_value(value, token): return _svc().encrypt_value(value, token)
-def decrypt_value(record): return _svc().decrypt_value(record)
-def encrypt_profile(profile): return _svc().encrypt_profile(profile)
-def decrypt_profile(record): return _svc().decrypt_profile(record)
+    return KeyClient(
+        vault_url=hsm_url,
+        credential=_credential(),
+    )
+
+
+def _key_name():
+    name = os.getenv(
+        "MANAGED_HSM_KEY_NAME",
+        "vrent-dek-rsa-key",
+    ).strip()
+
+    if not name:
+        raise RuntimeError("MANAGED_HSM_KEY_NAME is not configured")
+
+    return name
+
+
+def _get_key():
+    return _key_client().get_key(_key_name())
+
+
+def _wrap_dek(dek):
+    from azure.keyvault.keys.crypto import (
+        CryptographyClient,
+        KeyWrapAlgorithm,
+    )
+
+    key = _get_key()
+    client = CryptographyClient(key, _credential())
+
+    result = client.wrap_key(
+        KeyWrapAlgorithm.rsa_oaep_256,
+        dek,
+    )
+
+    return {
+        "wrapped_dek": _b64encode(result.encrypted_key),
+        "key_id": key.id,
+        "encryption_algorithm": "AES-256-GCM+RSA-OAEP-256",
+    }
+
+
+def _unwrap_dek(wrapped_dek, key_id):
+    from azure.keyvault.keys.crypto import (
+        CryptographyClient,
+        KeyWrapAlgorithm,
+    )
+
+    if not key_id:
+        raise ValueError("HSM key ID is missing")
+
+    client = CryptographyClient(
+        key_id,
+        _credential(),
+    )
+
+    result = client.unwrap_key(
+        KeyWrapAlgorithm.rsa_oaep_256,
+        _b64decode(wrapped_dek),
+    )
+
+    return result.key
+
+
+def encrypt_value(value, token):
+    """Encrypt one value using a fresh DEK protected by Managed HSM."""
+
+    if value is None:
+        raise ValueError("Cannot encrypt a null value")
+
+    if not token:
+        raise ValueError("Token is required for encryption")
+
+    dek = secrets.token_bytes(32)
+    nonce = secrets.token_bytes(12)
+    dek_nonce = secrets.token_bytes(12)
+
+    aad = str(token).encode("utf-8")
+    plaintext = str(value).encode("utf-8")
+
+    ciphertext = AESGCM(dek).encrypt(
+        nonce,
+        plaintext,
+        aad,
+    )
+
+    wrapped = _wrap_dek(dek)
+
+    return {
+        "ciphertext": _b64encode(ciphertext),
+        "nonce": _b64encode(nonce),
+        **wrapped,
+        "dek_nonce": _b64encode(dek_nonce),
+    }
+
+
+def decrypt_value(record):
+    """Decrypt a vault record using the original HSM key version."""
+
+    token = record.get("token")
+    ciphertext = record.get("ciphertext")
+    nonce = record.get("nonce")
+    wrapped_dek = record.get("wrapped_dek")
+    key_id = record.get("key_id")
+
+    if not all((token, ciphertext, nonce, wrapped_dek, key_id)):
+        raise ValueError("Encrypted record is incomplete")
+
+    dek = _unwrap_dek(
+        wrapped_dek,
+        key_id,
+    )
+
+    plaintext = AESGCM(dek).decrypt(
+        _b64decode(nonce),
+        _b64decode(ciphertext),
+        str(token).encode("utf-8"),
+    )
+
+    return plaintext.decode("utf-8")
+
+
+def encrypt_profile(profile):
+    """Encrypt a customer profile as one authenticated JSON payload."""
+
+    if not isinstance(profile, dict):
+        raise TypeError("Customer profile must be a dictionary")
+
+    token = profile.get("token")
+
+    if not token:
+        raise ValueError("Customer profile token is required")
+
+    serialized = json.dumps(
+        profile,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+    encrypted = encrypt_value(serialized, token)
+
+    return {
+        "encrypted_profile": encrypted["ciphertext"],
+        "profile_nonce": encrypted["nonce"],
+        "wrapped_dek": encrypted["wrapped_dek"],
+        "dek_nonce": encrypted["dek_nonce"],
+        "key_id": encrypted["key_id"],
+        "encryption_algorithm": encrypted["encryption_algorithm"],
+    }
+
+
+def decrypt_profile(record):
+    """Decrypt a customer profile record."""
+
+    encrypted_record = {
+        "token": record.get("token"),
+        "ciphertext": record.get("encrypted_profile"),
+        "nonce": record.get("profile_nonce"),
+        "wrapped_dek": record.get("wrapped_dek"),
+        "dek_nonce": record.get("dek_nonce"),
+        "key_id": record.get("key_id"),
+    }
+
+    plaintext = decrypt_value(encrypted_record)
+    profile = json.loads(plaintext)
+
+    if not isinstance(profile, dict):
+        raise ValueError("Decrypted customer profile is invalid")
+
+    return profile
+
+
+def fingerprint(value, vendor_id):
+    """Create a deterministic vendor-scoped HMAC fingerprint."""
+
+    secret = os.environ.get("FINGERPRINT_HMAC_KEY", "")
+
+    if not secret:
+        raise RuntimeError("FINGERPRINT_HMAC_KEY is not configured")
+
+    message = (
+        str(vendor_id) + ":" + str(value)
+    ).encode("utf-8")
+
+    return hmac.new(
+        secret.encode("utf-8"),
+        message,
+        hashlib.sha256,
+    ).hexdigest()
