@@ -5,25 +5,6 @@ log = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
-def _cosmos_container():
-    from azure.cosmos import CosmosClient
-
-    endpoint = os.environ["COSMOS_ENDPOINT"]
-    credential = os.getenv("COSMOS_KEY")
-
-    if not credential:
-        raise RuntimeError(
-            "COSMOS_KEY is not configured; use a secret resource or configure supported Entra RBAC"
-        )
-
-    client = CosmosClient(endpoint, credential=credential)
-    db = client.get_database_client(
-        os.getenv("COSMOS_DATABASE", "vrent")
-    )
-    return db.get_container_client(
-        os.getenv("COSMOS_CONTAINER", "token-vault")
-    )
-
 
 @lru_cache(maxsize=1)
 def _vendor_container():
@@ -39,6 +20,7 @@ def _vendor_container():
     db = client.get_database_client(
         os.getenv("COSMOS_DATABASE", "vrent")
     )
+
     return db.get_container_client(
         os.getenv("COSMOS_VENDOR_CONTAINER", "vendors")
     )
