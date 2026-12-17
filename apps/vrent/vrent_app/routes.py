@@ -1,4 +1,4 @@
-import os, secrets, csv, io
+import os, secrets, csv, io, logging
 from datetime import datetime, timezone
 from flask import Blueprint, render_template, request, jsonify, redirect, url_for, flash, session
 from . import store, crypto
@@ -151,12 +151,22 @@ def _oidc_client(kind):
             if tenant_id else ""
         )
 
-    if not client_id or not client_secret or not authority:
-        raise ValueError(f"{kind} OIDC configuration is incomplete")
+    missing = []
+    if not client_id:
+        missing.append("client ID")
+    if not client_secret:
+        missing.append("client secret")
+    if not authority:
+        missing.append("authority")
+
+    if missing:
+        raise ValueError(
+            f"{kind} OIDC missing configuration: {', '.join(missing)}"
+        )
 
     return msal.ConfidentialClientApplication(
         client_id=client_id,
-        authority=authority,
+        authority=authority.rstrip("/"),
         client_credential=client_secret
     )
 
@@ -164,72 +174,94 @@ def _oidc_client(kind):
 @bp.get("/auth/employee/login")
 def employee_login():
     try:
-        flow=_oidc_client("employee").initiate_auth_code_flow(scopes=["openid","profile","email"],redirect_uri=os.getenv("ENTRA_REDIRECT_URI",request.url_root.rstrip("/")+"/auth/employee/callback"))
-        session["employee_auth_flow"]=flow
+        flow = _oidc_client("employee").initiate_auth_code_flow(
+            scopes=["openid", "profile", "email"],
+            redirect_uri=os.getenv("ENTRA_REDIRECT_URI")
+        )
+
+        if "auth_uri" not in flow:
+            raise ValueError(str(flow))
+
+        session["employee_auth_flow"] = flow
         return redirect(flow["auth_uri"])
+
     except Exception as e:
-        return jsonify(error="employee OIDC is not configured",detail=type(e).__name__),503
+        logging.exception("Employee OIDC login failed")
+        return jsonify(
+            error="Employee OIDC login failed",
+            detail=str(e),
+            exception=type(e).__name__
+        ), 503
+
 
 @bp.get("/auth/employee/callback")
 def employee_callback():
     try:
-        result=_oidc_client("employee").acquire_token_by_auth_code_flow(session.pop("employee_auth_flow"),request.args)
-        if "error" in result: return jsonify(error="employee sign-in failed",detail=result.get("error_description")),401
-        claims=result.get("id_token_claims",{}); roles=claims.get("roles",[])
-        allowed=os.getenv("ENTRA_EMPLOYEE_ROLE","Vrent.Employee")
-        if allowed not in roles and os.getenv("ENTRA_ADMIN_ROLE","Vrent.Admin") not in roles: return "Employee role is not assigned.",403
-        session.clear(); session["role"]="admin" if os.getenv("ENTRA_ADMIN_ROLE","Vrent.Admin") in roles else "employee"
-        session["user"]=claims.get("preferred_username") or claims.get("oid")
-        return redirect(url_for("vrent.employee_dashboard"))
-    except Exception: return "Employee sign-in callback failed.",401
-
-@bp.get("/auth/vendor/login")
-def vendor_oidc_login():
-    try:
-        flow=_oidc_client("vendor").initiate_auth_code_flow(scopes=os.getenv("VENDOR_SCOPES","openid profile email").split(),redirect_uri=os.getenv("VENDOR_REDIRECT_URI",request.url_root.rstrip("/")+"/auth/vendor/callback"))
-        session["vendor_auth_flow"]=flow
-        return redirect(flow["auth_uri"])
-    except Exception as e: return jsonify(error="vendor OIDC is not configured",detail=type(e).__name__),503
-
-
-@bp.get("/auth/vendor/callback")
-def vendor_oidc_callback():
-    try:
-        flow = session.pop("vendor_auth_flow", None)
+        flow = session.pop("employee_auth_flow", None)
         if not flow:
-            return "Vendor login session expired. Please sign in again.", 401
+            return "Employee login session expired. Sign in again.", 401
 
-        result = _oidc_client("vendor").acquire_token_by_auth_code_flow(
+        result = _oidc_client("employee").acquire_token_by_auth_code_flow(
             flow, request.args
         )
 
         if "error" in result:
-            return "Vendor sign-in failed.", 401
+            logging.error("Employee token error: %s", result.get("error_description"))
+            return jsonify(
+                error="Employee sign-in failed",
+                detail=result.get("error_description")
+            ), 401
 
         claims = result.get("id_token_claims", {})
-        guest_oid = claims.get("oid")
-        tenant_id = claims.get("tid")
+        roles = claims.get("roles", [])
 
-        expected_tenant = os.getenv("VENDOR_TENANT_ID")
+        employee_role = os.getenv("ENTRA_EMPLOYEE_ROLE", "Vrent.Employee")
+        admin_role = os.getenv("ENTRA_ADMIN_ROLE", "Vrent.Admin")
 
-        if not guest_oid or tenant_id != expected_tenant:
-            return "Invalid vendor identity.", 403
-
-        # Resolve the guest identity against the approved server-side mapping.
-        vendor = store.get_vendor_by_identity(tenant_id, guest_oid)
-
-        if not vendor or not vendor.get("active"):
-            return "Vendor account is not registered or is inactive.", 403
+        if employee_role not in roles and admin_role not in roles:
+            return "Employee role is not assigned.", 403
 
         session.clear()
-        session["vendor_id"] = vendor["vendor_id"]
-        session["role"] = "vendor"
+        session["role"] = "admin" if admin_role in roles else "employee"
+        session["user"] = claims.get("preferred_username") or claims.get("oid")
 
-        return redirect(url_for("vrent.vendor_portal"))
+        return redirect(url_for("vrent.employee_dashboard"))
 
-    except Exception:
-        return "Vendor sign-in callback failed.", 401
+    except Exception as e:
+        logging.exception("Employee OIDC callback failed")
+        return jsonify(
+            error="Employee callback failed",
+            detail=str(e),
+            exception=type(e).__name__
+        ), 401
 
+
+@bp.get("/auth/vendor/login")
+def vendor_oidc_login():
+    try:
+        flow = _oidc_client("vendor").initiate_auth_code_flow(
+            scopes=os.getenv(
+                "VENDOR_SCOPES", "openid profile email"
+            ).split(),
+            redirect_uri=os.getenv("VENDOR_REDIRECT_URI")
+        )
+
+        if "auth_uri" not in flow:
+            raise ValueError(str(flow))
+
+        session["vendor_auth_flow"] = flow
+        return redirect(flow["auth_uri"])
+
+    except Exception as e:
+        logging.exception("Vendor OIDC login failed")
+        return jsonify(
+            error="Vendor OIDC login failed",
+            detail=str(e),
+            exception=type(e).__name__
+        ), 503
+
+
+@bp.get("/auth/vendor/callback")
 
 @bp.get("/api/v1/health")
 def api_health():
