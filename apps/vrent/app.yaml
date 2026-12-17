@@ -93,11 +93,11 @@ env:
     value: "Vrent.Admin"
 
   - name: VENDOR_CLIENT_ID
-    value: "REPLACE_WITH_VENDOR_APP_CLIENT_ID"
+    value: "990a6bc4-a5cc-4ba2-885e-b4820cd42260"
   - name: VENDOR_CLIENT_SECRET
     valueFrom: vendor-client-secret
   - name: VENDOR_AUTHORITY
-    value: "REPLACE_WITH_VENDOR_EXTERNAL_ID_AUTHORITY"
+    value: "https://login.microsoftonline.com/fe146c16-ef56-4f0b-b39d-289ace9f18b0"
   - name: VENDOR_REDIRECT_URI
     value: "https://vrent-7405605138253641.1.azure.databricksapps.com/auth/vendor/callback"
   - name: VENDOR_ID_CLAIM
