@@ -84,3 +84,5 @@ env:
     value: "https://vrent-7405605138253641.1.azure.databricksapps.com/auth/vendor/callback"
   - name: VENDOR_ID_CLAIM
     value: "extension_vendorId"
+  - name: VENDOR_TENANT_ID
+    value: "fe146c16-ef56-4f0b-b39d-289ace9f18b0"
