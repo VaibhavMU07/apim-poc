@@ -318,3 +318,33 @@ def api_ingestion():
     try: publish_event("ingestion.requested",{"vendor_id":vendor,"job_id":job.get("run_id")})
     except Exception as e: store.audit(vendor,"eventhub_publish_failed",details={"error":type(e).__name__})
     return jsonify(status="accepted" if job.get("submitted") else "not_submitted",job=job),202 if job.get("submitted") else 503
+
+#hsm
+@bp.get("/api/v1/diagnostics/hsm")
+@require_employee
+def hsm_diagnostic():
+    try:
+        from azure.identity import DefaultAzureCredential
+        from azure.keyvault.keys import KeyClient
+
+        client = KeyClient(
+            vault_url=os.environ["MANAGED_HSM_URL"],
+            credential=DefaultAzureCredential()
+        )
+
+        key = client.get_key(os.environ["MANAGED_HSM_KEY_NAME"])
+
+        return jsonify(
+            status="success",
+            hsm_access="connected",
+            key_name=key.name,
+            key_type=key.key_type
+        )
+
+    except Exception as e:
+        logging.exception("HSM diagnostic failed")
+        return jsonify(
+            status="failed",
+            error=type(e).__name__,
+            detail=str(e)
+        ), 503
