@@ -32,6 +32,7 @@ def _container(name):
     return db.get_container_client(name)
 
 
+def _customers_container(): return _container(os.getenv("COSMOS_CUSTOMERS_CONTAINER", "customers"))
 def _sales_container(): return _container(os.getenv("COSMOS_SALES_CONTAINER", "sales"))
 def _campaigns_container(): return _container(os.getenv("COSMOS_CAMPAIGNS_CONTAINER", "campaigns"))
 def _sends_container(): return _container(os.getenv("COSMOS_SENDS_CONTAINER", "sends"))
@@ -147,10 +148,26 @@ def set_consent(token, yes, vendor_id=None):
 
 
 def add_customer(vendor, email, name, token):
-    # The existing schema has no customer container. Do not put raw contact PII in SQLite/Cosmos.
-    if not _azure_mode():
-        with LOCK, conn() as c:
-            c.execute("INSERT INTO customers(vendor_id,email,display_name,token) VALUES(?,?,?,?)", (vendor, "", "", token)); c.commit()
+    """Persist vendor-owned customer contact details in Cosmos in Azure mode."""
+    if _azure_mode():
+        doc = {
+            "id": str(uuid.uuid4()),
+            "vendor_id": str(vendor),
+            "email": str(email or ""),
+            "display_name": str(name or ""),
+            "token": str(token),
+            "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+        }
+        _customers_container().upsert_item(doc)
+        audit(vendor, "customer_created", token, {"customer_id": doc["id"]})
+        return doc["id"]
+    with LOCK, conn() as c:
+        cur = c.execute(
+            "INSERT INTO customers(vendor_id,email,display_name,token) VALUES(?,?,?,?)",
+            (vendor, email or "", name or "", token),
+        )
+        c.commit()
+        return cur.lastrowid
 
 
 def add_sale(record):
