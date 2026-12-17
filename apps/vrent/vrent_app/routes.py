@@ -152,8 +152,14 @@ def employee_login():
         flow=_oidc_client("employee").initiate_auth_code_flow(scopes=["openid","profile","email"],redirect_uri=os.getenv("ENTRA_REDIRECT_URI",request.url_root.rstrip("/")+"/auth/employee/callback"))
         session["employee_auth_flow"]=flow
         return redirect(flow["auth_uri"])
-    except Exception as e:
-        return jsonify(error="employee OIDC is not configured",detail=type(e).__name__),503
+        except Exception as e:
+        import logging
+        logging.exception("Employee OIDC initialization failed")
+        return jsonify(
+            error="Employee OIDC initialization failed",
+            detail=str(e),
+            exception=type(e).__name__
+        ), 503
 
 @bp.get("/auth/employee/callback")
 def employee_callback():
@@ -174,8 +180,14 @@ def vendor_oidc_login():
         flow=_oidc_client("vendor").initiate_auth_code_flow(scopes=os.getenv("VENDOR_SCOPES","openid profile email").split(),redirect_uri=os.getenv("VENDOR_REDIRECT_URI",request.url_root.rstrip("/")+"/auth/vendor/callback"))
         session["vendor_auth_flow"]=flow
         return redirect(flow["auth_uri"])
-    except Exception as e: return jsonify(error="vendor OIDC is not configured",detail=type(e).__name__),503
-
+        except Exception as e:
+        import logging
+        logging.exception("Vendor OIDC initialization failed")
+        return jsonify(
+            error="Vendor OIDC initialization failed",
+            detail=str(e),
+            exception=type(e).__name__
+        ), 503
 
 @bp.get("/auth/vendor/callback")
 def vendor_oidc_callback():
