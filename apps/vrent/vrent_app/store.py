@@ -40,6 +40,13 @@ def audit(actor,action,token=None,details=None):
                   (actor,action,token,json.dumps(details or {}))); c.commit()
 
 def _azure_mode(): return os.getenv("VR_MODE", "dev").lower() == "azure"
+    
+def get_vendor_by_identity(tenant_id, oid):
+    if not _azure_mode():
+        return None
+
+    return integrations.get_vendor_by_identity(tenant_id, oid)
+
 def save_vault(r):
     # In Azure mode Cosmos DB is authoritative. SQLite is only used for local/demo mode.
     if _azure_mode(): integrations.persist_vault(r)
