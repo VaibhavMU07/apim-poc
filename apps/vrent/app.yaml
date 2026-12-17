@@ -34,7 +34,7 @@ env:
   - name: MANAGED_HSM_URL
     value: "https://hsm-poc-v1.managedhsm.azure.net/"
   - name: MANAGED_HSM_KEY_NAME
-    value: "vrent-dek-key"
+    value: "vrent-dek-rsa-key"
   - name: LOCAL_DEV_CRYPTO
     value: "false"
 
