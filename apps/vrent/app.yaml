@@ -80,11 +80,11 @@ env:
 
   # Separate Entra app registrations. Set redirect URIs to the exact callback URLs below.
   - name: ENTRA_CLIENT_ID
-    value: "REPLACE_WITH_EMPLOYEE_APP_CLIENT_ID"
+    value: "728c61fc-8283-4023-8a96-8a4faa7514e9"
   - name: ENTRA_CLIENT_SECRET
     valueFrom: employee-client-secret
   - name: ENTRA_TENANT_ID
-    value: "REPLACE_WITH_EMPLOYEE_TENANT_ID"
+    value: "fe146c16-ef56-4f0b-b39d-289ace9f18b0"
   - name: ENTRA_REDIRECT_URI
     value: "https://vrent-7405605138253641.1.azure.databricksapps.com/auth/employee/callback"
   - name: ENTRA_EMPLOYEE_ROLE
