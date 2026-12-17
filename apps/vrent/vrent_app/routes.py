@@ -235,14 +235,14 @@ def employee_callback():
             exception=type(e).__name__
         ), 401
 
-
 @bp.get("/auth/vendor/login")
 def vendor_oidc_login():
     try:
-       flow = _oidc_client("vendor").initiate_auth_code_flow(
-    scopes=["email"],
-    redirect_uri=os.getenv("VENDOR_REDIRECT_URI")
-)
+        flow = _oidc_client("vendor").initiate_auth_code_flow(
+            scopes=["email"],
+            redirect_uri=os.getenv("VENDOR_REDIRECT_URI")
+        )
+
         if "auth_uri" not in flow:
             raise ValueError(str(flow))
 
