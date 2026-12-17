@@ -324,31 +324,30 @@ def api_ingestion():
 @require_employee
 def hsm_diagnostic():
     try:
-        import base64
-        import json
         from azure.identity import DefaultAzureCredential
+        from azure.keyvault.keys import KeyClient
+        import os
 
         credential = DefaultAzureCredential()
-        token = credential.get_token(
-            "https://managedhsm.azure.net/.default"
-        ).token
 
-        payload = token.split(".")[1]
-        payload += "=" * (-len(payload) % 4)
-        claims = json.loads(
-            base64.urlsafe_b64decode(payload)
+        client = KeyClient(
+            vault_url=os.environ["MANAGED_HSM_URL"],
+            credential=credential
+        )
+
+        key = client.get_key(
+            os.environ["MANAGED_HSM_KEY_NAME"]
         )
 
         return jsonify({
-            "status": "token_acquired",
-            "application_id": claims.get("appid"),
-            "object_id": claims.get("oid"),
-            "tenant_id": claims.get("tid"),
-            "identity_type": claims.get("idtyp")
+            "status": "success",
+            "hsm_access": "connected",
+            "key_name": key.name,
+            "key_type": key.key_type
         })
 
     except Exception as e:
-        logging.exception("HSM identity diagnostic failed")
+        logging.exception("HSM diagnostic failed")
         return jsonify({
             "status": "failed",
             "error": type(e).__name__,
