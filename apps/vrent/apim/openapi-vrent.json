@@ -1,0 +1,313 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Vrent Vendor API",
+    "version": "v1",
+    "description": "Vendor APIs for tokenization, detokenization, sales and ingestion. APIM must validate vendor JWT and inject trusted backend headers."
+  },
+  "servers": [
+    {
+      "url": "https://trent-apim-v.azure-api.net/vrent"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Tokenization"
+    },
+    {
+      "name": "Sales"
+    },
+    {
+      "name": "Ingestion"
+    },
+    {
+      "name": "Health"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "VendorOAuth2": {
+        "type": "oauth2",
+        "flows": {
+          "clientCredentials": {
+            "tokenUrl": "https://login.microsoftonline.com/REPLACE_TENANT_ID/oauth2/v2.0/token",
+            "scopes": {
+              "api://REPLACE_VENDOR_API_APP_ID/access_as_vendor": "Call Vrent vendor APIs"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "TokenizeRequest": {
+        "type": "object",
+        "required": [
+          "mobile"
+        ],
+        "properties": {
+          "mobile": {
+            "type": "string",
+            "pattern": "^[0-9+() -]{10,20}$"
+          },
+          "consent": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "TokenizeResponse": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "reused": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "DetokenizeRequest": {
+        "type": "object",
+        "required": [
+          "token",
+          "purpose"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "additionalProperties": false
+      },
+      "SaleRequest": {
+        "type": "object",
+        "required": [
+          "token",
+          "quantity",
+          "unit_price"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "unit_price": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "store": {
+            "type": "string"
+          },
+          "product": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "IngestionRequest": {
+        "type": "object",
+        "required": [
+          "file_uri"
+        ],
+        "properties": {
+          "file_uri": {
+            "type": "string",
+            "description": "Storage URI to a tokenized/approved input file. Do not pass raw PII to Databricks notebooks."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "VendorOAuth2": [
+        "api://REPLACE_VENDOR_API_APP_ID/access_as_vendor"
+      ]
+    }
+  ],
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "operationId": "getApiHealth",
+        "summary": "API liveness",
+        "responses": {
+          "200": {
+            "description": "Healthy"
+          }
+        }
+      }
+    },
+    "/api/v1/tokenize": {
+      "post": {
+        "tags": [
+          "Tokenization"
+        ],
+        "operationId": "tokenize",
+        "summary": "Create or reuse a vendor token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenizeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Token created"
+          },
+          "200": {
+            "description": "Existing token reused"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/detokenize": {
+      "post": {
+        "tags": [
+          "Tokenization"
+        ],
+        "operationId": "detokenize",
+        "summary": "Detokenize with vendor ownership and consent checks",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DetokenizeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized plaintext returned"
+          },
+          "403": {
+            "description": "Consent required"
+          },
+          "404": {
+            "description": "Token not found for vendor"
+          }
+        }
+      }
+    },
+    "/api/v1/token/{token}": {
+      "get": {
+        "tags": [
+          "Tokenization"
+        ],
+        "operationId": "getTokenMetadata",
+        "summary": "Get metadata for a vendor-owned token",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Token metadata only"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/v1/sale": {
+      "post": {
+        "tags": [
+          "Sales"
+        ],
+        "operationId": "recordSale",
+        "summary": "Record a token-linked sale",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Sale recorded"
+          },
+          "400": {
+            "description": "Invalid sale"
+          },
+          "404": {
+            "description": "Token not found"
+          }
+        }
+      }
+    },
+    "/api/v1/ingestion": {
+      "post": {
+        "tags": [
+          "Ingestion"
+        ],
+        "operationId": "requestIngestion",
+        "summary": "Submit a tokenized bulk ingestion job",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    }
+  }
+}

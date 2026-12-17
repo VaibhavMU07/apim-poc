@@ -1,0 +1,32 @@
+<snippets>
+<!-- Copy individual fragments into an APIM policy only after reviewing the scenario. -->
+<!-- IP allow-list -->
+<ip-filter action="allow">
+  <address>REPLACE_PARTNER_EGRESS_IP</address>
+</ip-filter>
+
+<!-- Require JSON -->
+<check-header name="Content-Type" failed-check-httpcode="415" failed-check-error-message="Content-Type must be application/json">
+  <value>application/json</value>
+</check-header>
+
+<!-- Limit concurrent calls to a sensitive backend operation -->
+<limit-concurrency key="@(context.Variables.GetValueOrDefault&lt;string&gt;(&quot;vendorId&quot;, &quot;unknown&quot;))" max-count="10">
+  <base />
+</limit-concurrency>
+
+<!-- CORS: replace with the exact approved browser origin; CORS is not authentication. -->
+<cors allow-credentials="true">
+  <allowed-origins><origin>https://REPLACE_APPROVED_VENDOR_ORIGIN</origin></allowed-origins>
+  <allowed-methods><method>GET</method><method>POST</method><method>OPTIONS</method></allowed-methods>
+  <allowed-headers><header>authorization</header><header>content-type</header><header>ocp-apim-subscription-key</header></allowed-headers>
+</cors>
+
+<!-- Correlation ID -->
+<set-header name="x-correlation-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
+
+<!-- Retry: only use for idempotent operations after implementing idempotency keys. -->
+<retry condition="@(context.Response != null &amp;&amp; context.Response.StatusCode >= 500)" count="1" interval="1" first-fast-retry="true">
+  <forward-request timeout="30" />
+</retry>
+</snippets>

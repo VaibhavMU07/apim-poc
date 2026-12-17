@@ -1,0 +1,104 @@
+command:
+  - gunicorn
+  - --workers
+  - "2"
+  - --threads
+  - "4"
+  - --timeout
+  - "120"
+  - --bind
+  - 0.0.0.0:$DATABRICKS_APP_PORT
+  - server:app
+
+# valueFrom names must match the resources attached to the Databricks App.
+# Add any missing resources in the App Resources UI before deploying.
+env:
+  - name: VR_MODE
+    value: "azure"
+  - name: FLASK_SECRET
+    valueFrom: flask-secret
+  - name: FINGERPRINT_HMAC_KEY
+    valueFrom: fingerprint-hmac-key
+  - name: APIM_BACKEND_SECRET
+    valueFrom: apim-backend-secret
+  - name: APIM_VENDOR_HEADER
+    value: "X-Vrent-Vendor"
+
+  # Existing Entra service principal used for Managed HSM access.
+  - name: AZURE_TENANT_ID
+    valueFrom: azure-tenant-id
+  - name: AZURE_CLIENT_ID
+    valueFrom: azure-client-id
+  - name: AZURE_CLIENT_SECRET
+    valueFrom: azure-client-secret
+  - name: MANAGED_HSM_URL
+    value: "https://hsm-poc-v1.managedhsm.azure.net/"
+  - name: MANAGED_HSM_KEY_NAME
+    value: "vrent-dek-key"
+  - name: LOCAL_DEV_CRYPTO
+    value: "false"
+
+  # Existing Cosmos DB database/container.
+  - name: COSMOS_ENDPOINT
+    valueFrom: cosmos-uri
+  - name: COSMOS_KEY
+    valueFrom: cosmos-key
+  - name: COSMOS_DATABASE
+    value: "vrent"
+  - name: COSMOS_CONTAINER
+    value: "token-vault"
+
+  # Azure Cache for Redis / Managed Redis TLS endpoint.
+  - name: REDIS_ENABLED
+    value: "true"
+  - name: REDIS_HOST
+    value: "redis-hsm-datasec-lab.centralindia.redis.azure.net"
+  - name: REDIS_PORT
+    value: "10000"
+  - name: REDIS_SSL
+    value: "true"
+  - name: REDIS_PASSWORD
+    valueFrom: redis-password
+  - name: REDIS_TTL_SECONDS
+    value: "120"
+
+  # Event Hubs metadata events only; no PII or DEKs.
+  - name: EVENTHUB_CONNECTION_STRING
+    valueFrom: eventhub-connection-string
+  - name: EVENTHUB_NAME
+    value: "eh-poc-events"
+
+  # Databricks Jobs: WorkspaceClient uses the Databricks App service-principal identity.
+  - name: DATABRICKS_HOST
+    value: "https://adb-7405605138253641.1.azuredatabricks.net"
+  - name: DATABRICKS_INGEST_JOB_ID
+    value: "REPLACE_WITH_INGEST_JOB_ID"
+  - name: DATABRICKS_CAMPAIGN_JOB_ID
+    value: "REPLACE_WITH_CAMPAIGN_JOB_ID"
+  - name: DATABRICKS_EXPORT_JOB_ID
+    value: "REPLACE_WITH_EXPORT_JOB_ID"
+
+  # Separate Entra app registrations. Set redirect URIs to the exact callback URLs below.
+  - name: ENTRA_CLIENT_ID
+    value: "REPLACE_WITH_EMPLOYEE_APP_CLIENT_ID"
+  - name: ENTRA_CLIENT_SECRET
+    valueFrom: employee-client-secret
+  - name: ENTRA_TENANT_ID
+    value: "REPLACE_WITH_EMPLOYEE_TENANT_ID"
+  - name: ENTRA_REDIRECT_URI
+    value: "https://vrent-7405605138253641.1.azure.databricksapps.com/auth/employee/callback"
+  - name: ENTRA_EMPLOYEE_ROLE
+    value: "Vrent.Employee"
+  - name: ENTRA_ADMIN_ROLE
+    value: "Vrent.Admin"
+
+  - name: VENDOR_CLIENT_ID
+    value: "REPLACE_WITH_VENDOR_APP_CLIENT_ID"
+  - name: VENDOR_CLIENT_SECRET
+    valueFrom: vendor-client-secret
+  - name: VENDOR_AUTHORITY
+    value: "REPLACE_WITH_VENDOR_EXTERNAL_ID_AUTHORITY"
+  - name: VENDOR_REDIRECT_URI
+    value: "https://vrent-7405605138253641.1.azure.databricksapps.com/auth/vendor/callback"
+  - name: VENDOR_ID_CLAIM
+    value: "extension_vendorId"

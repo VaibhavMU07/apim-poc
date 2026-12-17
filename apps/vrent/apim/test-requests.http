@@ -1,0 +1,38 @@
+@baseUrl = https://trent-apim-v.azure-api.net/vrent
+@vendorToken = REPLACE_VENDOR_ACCESS_TOKEN
+@token = REPLACE_TOKEN_ID
+
+### API liveness
+GET {{baseUrl}}/api/v1/health
+
+### Create/reuse token (use test-only mobile number)
+POST {{baseUrl}}/api/v1/tokenize
+Authorization: Bearer {{vendorToken}}
+Content-Type: application/json
+
+{"mobile":"9000000001","consent":true}
+
+### Read token metadata (must be owned by caller vendor)
+GET {{baseUrl}}/api/v1/token/{{token}}
+Authorization: Bearer {{vendorToken}}
+
+### Detokenize (consent and purpose required; test data only)
+POST {{baseUrl}}/api/v1/detokenize
+Authorization: Bearer {{vendorToken}}
+Content-Type: application/json
+
+{"token":"{{token}}","purpose":"approved POC verification"}
+
+### Record sale
+POST {{baseUrl}}/api/v1/sale
+Authorization: Bearer {{vendorToken}}
+Content-Type: application/json
+
+{"token":"{{token}}","quantity":2,"unit_price":149.50,"store":"POC Store","product":"POC Item"}
+
+### Request tokenized-only ingestion
+POST {{baseUrl}}/api/v1/ingestion
+Authorization: Bearer {{vendorToken}}
+Content-Type: application/json
+
+{"file_uri":"abfss://REPLACE_CONTAINER@REPLACE_STORAGE_ACCOUNT.dfs.core.windows.net/tokenized/vrent/test.parquet"}

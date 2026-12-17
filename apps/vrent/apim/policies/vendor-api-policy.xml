@@ -1,0 +1,46 @@
+<!-- TEMPLATE. Replace REPLACE_* values. Add Named Values securely; never hardcode secrets. -->
+<policies>
+  <inbound>
+    <base />
+    <validate-jwt header-name="Authorization" failed-validation-httpcode="401" failed-validation-error-message="Unauthorized" require-expiration-time="true" require-signed-tokens="true">
+      <openid-config url="https://login.microsoftonline.com/REPLACE_VENDOR_TENANT_ID/v2.0/.well-known/openid-configuration" />
+      <audiences><audience>REPLACE_VENDOR_API_APP_ID</audience></audiences>
+      <issuers><issuer>https://login.microsoftonline.com/REPLACE_VENDOR_TENANT_ID/v2.0</issuer></issuers>
+      <required-claims><claim name="roles" match="any"><value>Vrent.VendorApi</value></claim></required-claims>
+    </validate-jwt>
+    <set-variable name="vendorId" value="@(context.Principal?.Claims.GetValueOrDefault(&quot;extension_vendorId&quot;, &quot;&quot;) ?? &quot;&quot;)" />
+    <choose>
+      <when condition="@(string.IsNullOrEmpty((string)context.Variables[&quot;vendorId&quot;]))">
+        <return-response><set-status code="403" reason="Vendor identity claim missing" /></return-response>
+      </when>
+    </choose>
+    <rate-limit-by-key calls="60" renewal-period="60" counter-key="@((string)context.Variables[&quot;vendorId&quot;])" />
+    <quota-by-key calls="10000" renewal-period="604800" counter-key="@((string)context.Variables[&quot;vendorId&quot;])" />
+    <set-header name="X-Vrent-Vendor" exists-action="override"><value>@((string)context.Variables[&quot;vendorId&quot;])</value></set-header>
+    <set-header name="X-Vrent-Backend-Secret" exists-action="override"><value>{{vrent-backend-secret}}</value></set-header>
+    <set-header name="x-correlation-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
+    <!-- APIM uses a Databricks service principal that has CAN USE on the Vrent App. -->
+    <send-request mode="new" response-variable-name="dbxTokenResponse" timeout="20" ignore-error="false">
+      <set-url>https://adb-7405605138253641.1.azuredatabricks.net/oidc/v1/token</set-url>
+      <set-method>POST</set-method>
+      <set-header name="Content-Type" exists-action="override"><value>application/x-www-form-urlencoded</value></set-header>
+      <set-header name="Authorization" exists-action="override"><value>@(&quot;Basic &quot; + System.Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(&quot;{{databricks-apim-client-id}}:{{databricks-apim-client-secret}}&quot;)))</value></set-header>
+      <set-body>grant_type=client_credentials&amp;scope=all-apis</set-body>
+    </send-request>
+    <choose>
+      <when condition="@(((IResponse)context.Variables[&quot;dbxTokenResponse&quot;]).StatusCode != 200)">
+        <return-response><set-status code="502" reason="Databricks backend authentication failed" /></return-response>
+      </when>
+    </choose>
+    <set-variable name="dbxAccessToken" value="@((string)((IResponse)context.Variables[&quot;dbxTokenResponse&quot;]).Body.As&lt;JObject&gt;()[&quot;access_token&quot;])" />
+    <set-header name="Authorization" exists-action="override"><value>@(&quot;Bearer &quot; + (string)context.Variables[&quot;dbxAccessToken&quot;])</value></set-header>
+    <set-backend-service base-url="https://vrent-7405605138253641.1.azure.databricksapps.com" />
+  </inbound>
+  <backend><base /></backend>
+  <outbound>
+    <base />
+    <set-header name="x-correlation-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
+    <set-header name="Server" exists-action="delete" />
+  </outbound>
+  <on-error><base /><set-header name="x-correlation-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header></on-error>
+</policies>

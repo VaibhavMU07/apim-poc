@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% set title="Partner sign-in" %}{% block content %}
+<section class="login-wrap">
+  <div class="eyebrow">PARTNER PORTAL</div>
+  <h1>Welcome back.</h1>
+  <p>Sign in to securely submit customer records, manage uploads and review your processing activity.</p>
+  <div class="panel login-panel">
+    <h2>Vendor sign-in</h2>
+    <form method="post">
+      <label>Company or partner ID
+        <input name="vendor_id" required autocomplete="organization" placeholder="Enter your partner ID">
+      </label>
+      <button class="btn orange" type="submit">Continue to workspace <span>→</span></button>
+    </form>
+    <p class="form-footnote">Need access? Contact your Vrent platform administrator.</p>
+  </div>
+</section>
+{% endblock %}
