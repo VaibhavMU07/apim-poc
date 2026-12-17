@@ -1,23 +1,49 @@
-"""Vrent persistence layer. Cosmos DB is authoritative in Azure mode; SQLite is local-dev only."""
+"""Vrent persistence layer.
+
+Azure mode: Cosmos DB is authoritative for vault, sales, campaigns, sends and audit.
+Local/demo mode: SQLite is retained for developer testing only.
+"""
 import os
 import sqlite3
 import threading
 import json
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from . import integrations
 
 LOCK = threading.RLock()
 DB = os.getenv("VRENT_DB_PATH", "./instance/vrent.db")
+Path(DB).parent.mkdir(parents=True, exist_ok=True)
 
 
 def _azure_mode():
     return os.getenv("VR_MODE", "dev").lower() == "azure"
 
 
+def _container(name):
+    """Return a configured Cosmos container by its existing Vrent container name."""
+    from azure.cosmos import CosmosClient
+    endpoint = os.environ["COSMOS_ENDPOINT"]
+    key = os.getenv("COSMOS_KEY")
+    if not key:
+        raise RuntimeError("COSMOS_KEY is not configured")
+    client = CosmosClient(endpoint, credential=key)
+    db = client.get_database_client(os.getenv("COSMOS_DATABASE", "vrent"))
+    return db.get_container_client(name)
+
+
+def _sales_container(): return _container(os.getenv("COSMOS_SALES_CONTAINER", "sales"))
+def _campaigns_container(): return _container(os.getenv("COSMOS_CAMPAIGNS_CONTAINER", "campaigns"))
+def _sends_container(): return _container(os.getenv("COSMOS_SENDS_CONTAINER", "sends"))
+def _audit_container(): return _container(os.getenv("COSMOS_AUDIT_CONTAINER", "audit"))
+
+
+def _query_all(container, query="SELECT * FROM c", parameters=None, limit=1000):
+    rows = container.query_items(query=query, parameters=parameters or [], enable_cross_partition_query=True)
+    return list(rows)[:limit]
+
+
 def conn():
-    Path(DB).parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(DB)
     c.row_factory = sqlite3.Row
     c.execute("""CREATE TABLE IF NOT EXISTS vault(
@@ -25,137 +51,145 @@ def conn():
       ciphertext TEXT NOT NULL,nonce TEXT NOT NULL,wrapped_dek TEXT NOT NULL,
       dek_nonce TEXT DEFAULT '',key_id TEXT DEFAULT '',encryption_algorithm TEXT DEFAULT 'AES-256-GCM',
       consent INTEGER DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS customers(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,vendor_id TEXT,email TEXT,display_name TEXT,
+      token TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
     c.execute("""CREATE TABLE IF NOT EXISTS sales(
-      id TEXT PRIMARY KEY,token TEXT,vendor_id TEXT,store TEXT,product TEXT,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,token TEXT,vendor_id TEXT,store TEXT,product TEXT,
       qty INTEGER,unit_price REAL,total REAL,created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
     c.execute("""CREATE TABLE IF NOT EXISTS campaigns(
-      id TEXT PRIMARY KEY,name TEXT,basis TEXT,rule TEXT,threshold REAL,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,basis TEXT,rule TEXT,threshold REAL,
       offer TEXT,channel TEXT,status TEXT,sent_count INTEGER DEFAULT 0,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
     c.execute("""CREATE TABLE IF NOT EXISTS sends(
-      id TEXT PRIMARY KEY,campaign_id TEXT,token TEXT,vendor_id TEXT,status TEXT,
-      destination_masked TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+      campaign_id INTEGER,token TEXT,status TEXT,destination_masked TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(campaign_id,token))""")
     c.execute("""CREATE TABLE IF NOT EXISTS audit(
-      id TEXT PRIMARY KEY,actor TEXT,action TEXT,token TEXT,details TEXT,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT,action TEXT,token TEXT,details TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    cols = {r[1] for r in c.execute("PRAGMA table_info(vault)").fetchall()}
+    for name, decl in (("dek_nonce", "TEXT DEFAULT ''"), ("key_id", "TEXT DEFAULT ''"), ("encryption_algorithm", "TEXT DEFAULT 'AES-256-GCM'")):
+        if name not in cols: c.execute(f"ALTER TABLE vault ADD COLUMN {name} {decl}")
     c.commit()
     return c
 
 
-def get_vendor_by_identity(tenant_id, oid):
-    if not _azure_mode():
-        return None
-    return integrations.get_vendor_by_identity(tenant_id, oid)
-
-
 def audit(actor, action, token=None, details=None):
+    details = details or {}
     if _azure_mode():
-        return integrations.audit_record({
-            "id": str(uuid.uuid4()), "actor": str(actor), "action": action,
-            "token": token, "details": details or {}, "created_at": datetime.now(timezone.utc).isoformat()
-        })
+        actor = str(actor or "system")
+        doc = {"id": str(uuid.uuid4()), "actor": actor, "action": action,
+               "token": token, "details": details,
+               "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}
+        _audit_container().upsert_item(doc)
+        return doc["id"]
     with LOCK, conn() as c:
-        c.execute("INSERT INTO audit(id,actor,action,token,details) VALUES(?,?,?,?,?)",
-                   (str(uuid.uuid4()), actor, action, token, json.dumps(details or {})))
+        c.execute("INSERT INTO audit(actor,action,token,details) VALUES(?,?,?,?)",
+                  (actor, action, token, json.dumps(details)))
         c.commit()
 
 
-def save_vault(r):
+def get_vendor_by_identity(tenant_id, oid):
+    return integrations.get_vendor_by_identity(tenant_id, oid) if _azure_mode() else None
+
+
+def save_vault(record):
     if _azure_mode():
-        integrations.persist_vault(r)
+        integrations.persist_vault(record)
     else:
         with LOCK, conn() as c:
             c.execute("""INSERT INTO vault(token,vendor_id,fingerprint,ciphertext,nonce,wrapped_dek,dek_nonce,key_id,encryption_algorithm,consent)
-            VALUES(?,?,?,?,?,?,?,?,?,?)""", (r["token"], r["vendor_id"], r["fingerprint"], r["ciphertext"],
-            r["nonce"], r["wrapped_dek"], r.get("dek_nonce", ""), r.get("key_id", ""),
-            r.get("encryption_algorithm", "AES-256-GCM"), int(r.get("consent", False))))
+            VALUES(?,?,?,?,?,?,?,?,?,?)""", (record["token"], record["vendor_id"], record["fingerprint"], record["ciphertext"],
+            record["nonce"], record["wrapped_dek"], record.get("dek_nonce", ""), record.get("key_id", ""),
+            record.get("encryption_algorithm", "AES-256-GCM"), int(record.get("consent", False))))
             c.commit()
-    audit(r["vendor_id"], "token_created", r["token"])
+    audit(record["vendor_id"], "token_created", record["token"])
 
 
 def get_vault(token, vendor_id=None):
-    if not vendor_id:
-        return None
     if _azure_mode():
-        cached = integrations.cache_get("vault:" + vendor_id + ":" + token)
-        if cached:
-            return cached
-        rec = integrations.get_vault_cosmos(token, vendor_id)
-        if rec:
-            integrations.cache_set("vault:" + vendor_id + ":" + token, rec)
-        return rec
+        if not vendor_id: return None
+        cache_key = "vault:" + vendor_id + ":" + token
+        cached = integrations.cache_get(cache_key)
+        if cached: return cached
+        record = integrations.get_vault_cosmos(token, vendor_id)
+        if record: integrations.cache_set(cache_key, record)
+        return record
     with LOCK, conn() as c:
-        x = c.execute("SELECT * FROM vault WHERE token=? AND vendor_id=?", (token, vendor_id)).fetchone()
-        return dict(x) if x else None
+        row = c.execute("SELECT * FROM vault WHERE token=?", (token,)).fetchone()
+        return dict(row) if row else None
 
 
-def find_fingerprint(vendor, fp):
-    if _azure_mode():
-        return integrations.find_fingerprint_cosmos(vendor, fp)
+def find_fingerprint(vendor, fingerprint):
+    if _azure_mode(): return integrations.find_fingerprint_cosmos(vendor, fingerprint)
     with LOCK, conn() as c:
-        x = c.execute("SELECT * FROM vault WHERE vendor_id=? AND fingerprint=?", (vendor, fp)).fetchone()
-        return dict(x) if x else None
+        row = c.execute("SELECT * FROM vault WHERE vendor_id=? AND fingerprint=?", (vendor, fingerprint)).fetchone()
+        return dict(row) if row else None
 
 
 def all_vault():
-    if _azure_mode():
-        return integrations.list_vault_cosmos()
-    with LOCK, conn() as c:
-        return [dict(x) for x in c.execute("SELECT * FROM vault ORDER BY created_at DESC")]
+    if _azure_mode(): return integrations.list_vault_cosmos()
+    with LOCK, conn() as c: return [dict(row) for row in c.execute("SELECT * FROM vault ORDER BY created_at DESC")]
 
 
 def set_consent(token, yes, vendor_id=None):
-    rec = get_vault(token, vendor_id)
-    if not rec:
-        raise ValueError("Vault record not found")
-    rec["consent"] = bool(yes)
     if _azure_mode():
-        integrations.persist_vault(rec)
-        integrations.cache_set("vault:" + vendor_id + ":" + token, rec)
+        if not vendor_id: raise ValueError("vendor_id is required to update consent")
+        record = integrations.get_vault_cosmos(token, vendor_id)
+        if not record: raise ValueError("Vault record not found")
+        record["consent"] = bool(yes)
+        integrations.persist_vault(record)
+        integrations.cache_set("vault:" + vendor_id + ":" + token, record)
     else:
         with LOCK, conn() as c:
-            c.execute("UPDATE vault SET consent=? WHERE token=? AND vendor_id=?", (int(yes), token, vendor_id))
-            c.commit()
+            c.execute("UPDATE vault SET consent=? WHERE token=?", (int(yes), token)); c.commit()
     audit("employee", "consent_updated", token, {"consent": bool(yes)})
 
 
 def add_customer(vendor, email, name, token):
-    # Contact PII is deliberately not persisted by this POC function.
-    return True
+    # The existing schema has no customer container. Do not put raw contact PII in SQLite/Cosmos.
+    if not _azure_mode():
+        with LOCK, conn() as c:
+            c.execute("INSERT INTO customers(vendor_id,email,display_name,token) VALUES(?,?,?,?)", (vendor, "", "", token)); c.commit()
 
 
-def add_sale(r):
-    doc = dict(r)
-    doc.setdefault("id", str(uuid.uuid4()))
-    doc.setdefault("created_at", datetime.now(timezone.utc).isoformat())
+def add_sale(record):
     if _azure_mode():
-        integrations.save_sale(doc)
+        doc = {"id": str(uuid.uuid4()), "token": record["token"], "vendor_id": record["vendor_id"],
+               "store": record.get("store", "Vendor"), "product": record.get("product", "Item"),
+               "qty": int(record["qty"]), "unit_price": float(record["unit_price"]),
+               "total": float(record["total"]),
+               "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}
+        _sales_container().upsert_item(doc)
+        audit(record["vendor_id"], "sale_created", record["token"], {"sale_id": doc["id"], "total": doc["total"]})
         return doc["id"]
     with LOCK, conn() as c:
-        c.execute("INSERT INTO sales(id,token,vendor_id,store,product,qty,unit_price,total) VALUES(?,?,?,?,?,?,?,?)",
-                  (doc["id"], doc["token"], doc["vendor_id"], doc["store"], doc["product"], doc["qty"], doc["unit_price"], doc["total"]))
-        c.commit()
-    return doc["id"]
+        cur = c.execute("INSERT INTO sales(token,vendor_id,store,product,qty,unit_price,total) VALUES(?,?,?,?,?,?,?)",
+            (record["token"], record["vendor_id"], record["store"], record["product"], record["qty"], record["unit_price"], record["total"]))
+        c.commit(); return cur.lastrowid
 
 
 def sales(vendor_id=None):
     if _azure_mode():
-        return integrations.list_sales(vendor_id=vendor_id)
-    with LOCK, conn() as c:
         if vendor_id:
-            rows = c.execute("SELECT * FROM sales WHERE vendor_id=? ORDER BY created_at DESC LIMIT 500", (vendor_id,))
-        else:
-            rows = c.execute("SELECT * FROM sales ORDER BY created_at DESC LIMIT 500")
-        return [dict(x) for x in rows]
+            return _query_all(_sales_container(), "SELECT * FROM c WHERE c.vendor_id=@v ORDER BY c.created_at DESC",
+                              [{"name": "@v", "value": vendor_id}])
+        return _query_all(_sales_container(), "SELECT * FROM c ORDER BY c.created_at DESC")
+    with LOCK, conn() as c: return [dict(row) for row in c.execute("SELECT * FROM sales ORDER BY id DESC LIMIT 500")]
 
 
 def dashboard():
-    vault = all_vault()
-    sale_rows = sales()
-    campaign_rows = campaigns()
-    return {"tokens": len(vault), "consented": sum(1 for r in vault if r.get("consent")),
-            "sales": len(sale_rows), "revenue": sum(float(r.get("total", 0) or 0) for r in sale_rows),
-            "campaigns": len(campaign_rows)}
+    if _azure_mode():
+        vault = all_vault(); sale_rows = sales(); campaign_rows = campaigns()
+        return {"tokens": len(vault), "consented": sum(1 for r in vault if r.get("consent")),
+                "sales": len(sale_rows), "revenue": sum(float(r.get("total", 0)) for r in sale_rows),
+                "campaigns": len(campaign_rows)}
+    with LOCK, conn() as c:
+        return {"tokens": c.execute("SELECT COUNT(*) FROM vault").fetchone()[0],
+                "consented": c.execute("SELECT COUNT(*) FROM vault WHERE consent=1").fetchone()[0],
+                "sales": c.execute("SELECT COUNT(*) FROM sales").fetchone()[0],
+                "revenue": c.execute("SELECT COALESCE(SUM(total),0) FROM sales").fetchone()[0],
+                "campaigns": c.execute("SELECT COUNT(*) FROM campaigns").fetchone()[0]}
 
 
 def eligible(basis, rule, threshold):
@@ -163,85 +197,79 @@ def eligible(basis, rule, threshold):
     totals = {}
     for row in sale_rows:
         token = row.get("token")
-        if not token:
-            continue
-        entry = totals.setdefault(token, {"total": 0.0, "maxbill": 0.0})
-        amount = float(row.get("total", 0) or 0)
-        entry["total"] += amount
-        entry["maxbill"] = max(entry["maxbill"], amount)
-    consent_by_token = {r.get("token"): bool(r.get("consent")) for r in all_vault()}
+        if not token: continue
+        item = totals.setdefault(token, {"total": 0.0, "maxbill": 0.0})
+        amount = float(row.get("total", 0))
+        item["total"] += amount
+        item["maxbill"] = max(item["maxbill"], amount)
+    consent_by_token = {r.get("token"): bool(r.get("consent")) for r in all_vault()} if _azure_mode() else None
+    if not _azure_mode():
+        with LOCK, conn() as c:
+            consent_by_token = {r["token"]: bool(r["consent"]) for r in c.execute("SELECT token,consent FROM vault").fetchall()}
     out = []
     for token, values in totals.items():
         amount = values["maxbill"] if basis == "single" else values["total"]
         ok = amount == threshold if rule == "eq" else amount >= threshold if rule == "ge" else amount > threshold
-        if ok and consent_by_token.get(token, False):
-            out.append({"token": token, "spend": values["total"], "basis_amount": amount})
+        if ok and consent_by_token.get(token, False): out.append({"token": token, "spend": values["total"], "basis_amount": amount})
     return out
 
 
-def create_campaign(r):
-    doc = dict(r)
-    doc.update({"id": str(uuid.uuid4()), "status": "processing", "sent_count": 0, "created_at": datetime.now(timezone.utc).isoformat()})
+def create_campaign(record):
     if _azure_mode():
-        integrations.save_campaign(doc)
-    else:
-        with LOCK, conn() as c:
-            c.execute("INSERT INTO campaigns(id,name,basis,rule,threshold,offer,channel,status,sent_count) VALUES(?,?,?,?,?,?,?,?,?)",
-                      (doc["id"], doc["name"], doc["basis"], doc["rule"], doc["threshold"], doc["offer"], doc["channel"], doc["status"], 0))
-            c.commit()
-    return doc["id"]
-
-
-def add_send(cid, token, status="mock_sent"):
-    rec = next((r for r in all_vault() if r.get("token") == token), None)
-    if not rec:
-        return False
-    doc = {"id": str(uuid.uuid4()), "campaign_id": str(cid), "token": token,
-           "vendor_id": rec["vendor_id"], "status": status, "destination_masked": "", "created_at": datetime.now(timezone.utc).isoformat()}
-    if _azure_mode():
-        return integrations.add_send_record(doc)
+        cid = str(uuid.uuid4())
+        doc = {"id": cid, "name": record["name"], "basis": record["basis"], "rule": record["rule"],
+               "threshold": float(record["threshold"]), "offer": record["offer"], "channel": record["channel"],
+               "status": "processing", "sent_count": 0,
+               "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}
+        _campaigns_container().upsert_item(doc)
+        return cid
     with LOCK, conn() as c:
-        try:
-            c.execute("INSERT INTO sends(id,campaign_id,token,vendor_id,status,destination_masked) VALUES(?,?,?,?,?,?)",
-                      (doc["id"], doc["campaign_id"], token, doc["vendor_id"], status, ""))
-            c.commit()
-            return True
-        except sqlite3.IntegrityError:
-            return False
+        cur = c.execute("INSERT INTO campaigns(name,basis,rule,threshold,offer,channel,status) VALUES(?,?,?,?,?,?,?)",
+            (record["name"], record["basis"], record["rule"], record["threshold"], record["offer"], record["channel"], "processing"))
+        c.commit(); return cur.lastrowid
 
 
-def finish_campaign(cid, count):
+def add_send(campaign_id, token, status="mock_sent"):
     if _azure_mode():
-        doc = integrations.get_campaign(str(cid))
-        if doc:
-            doc.update({"status": "completed", "sent_count": int(count)})
-            integrations.save_campaign(doc)
+        vault_record = next((r for r in all_vault() if r.get("token") == token), None)
+        if not vault_record: raise ValueError("Vault record not found for campaign send")
+        vendor_id = vault_record["vendor_id"]
+        doc = {"id": str(uuid.uuid4()), "campaign_id": str(campaign_id), "vendor_id": vendor_id,
+               "token": token, "status": status, "destination_masked": "",
+               "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}
+        try: _sends_container().create_item(doc); return True
+        except Exception as exc:
+            if getattr(exc, "status_code", None) == 409: return False
+            raise
+    with LOCK, conn() as c:
+        try: c.execute("INSERT INTO sends(campaign_id,token,status) VALUES(?,?,?)", (campaign_id, token, status)); c.commit(); return True
+        except sqlite3.IntegrityError: return False
+
+
+def finish_campaign(campaign_id, count):
+    if _azure_mode():
+        container = _campaigns_container()
+        doc = container.read_item(item=str(campaign_id), partition_key=str(campaign_id))
+        doc["status"] = "completed"; doc["sent_count"] = int(count)
+        container.replace_item(item=str(campaign_id), body=doc)
         return
-    with LOCK, conn() as c:
-        c.execute("UPDATE campaigns SET status='completed',sent_count=? WHERE id=?", (count, str(cid)))
-        c.commit()
+    with LOCK, conn() as c: c.execute("UPDATE campaigns SET status='completed',sent_count=? WHERE id=?", (count, campaign_id)); c.commit()
 
 
 def campaigns():
-    if _azure_mode():
-        return integrations.list_campaigns()
-    with LOCK, conn() as c:
-        return [dict(x) for x in c.execute("SELECT * FROM campaigns ORDER BY created_at DESC")]
+    if _azure_mode(): return _query_all(_campaigns_container(), "SELECT * FROM c ORDER BY c.created_at DESC")
+    with LOCK, conn() as c: return [dict(row) for row in c.execute("SELECT * FROM campaigns ORDER BY id DESC")]
 
 
 def send_history():
     if _azure_mode():
-        sends = integrations.list_sends()
-        names = {c["id"]: c.get("name", "") for c in campaigns()}
-        for row in sends:
-            row["name"] = names.get(row.get("campaign_id"), "")
-        return sends
-    with LOCK, conn() as c:
-        return [dict(x) for x in c.execute("SELECT sends.*,campaigns.name FROM sends LEFT JOIN campaigns ON sends.campaign_id=campaigns.id ORDER BY sends.created_at DESC LIMIT 200")]
+        sends = _query_all(_sends_container(), "SELECT * FROM c ORDER BY c.created_at DESC", limit=500)
+        names = {str(c["id"]): c.get("name", "") for c in campaigns()}
+        for row in sends: row["name"] = names.get(str(row.get("campaign_id")), "")
+        return sends[:200]
+    with LOCK, conn() as c: return [dict(row) for row in c.execute("SELECT sends.*,campaigns.name FROM sends JOIN campaigns ON sends.campaign_id=campaigns.id ORDER BY sends.created_at DESC LIMIT 200")]
 
 
 def audit_rows():
-    if _azure_mode():
-        return integrations.list_audit()
-    with LOCK, conn() as c:
-        return [dict(x) for x in c.execute("SELECT * FROM audit ORDER BY created_at DESC LIMIT 200")]
+    if _azure_mode(): return _query_all(_audit_container(), "SELECT * FROM c ORDER BY c.created_at DESC", limit=200)
+    with LOCK, conn() as c: return [dict(row) for row in c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 200")]
