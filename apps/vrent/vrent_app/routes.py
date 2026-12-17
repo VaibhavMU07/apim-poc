@@ -378,3 +378,41 @@ def hsm_wrap_diagnostic():
             "error": type(e).__name__,
             "detail": str(e)
         }), 503
+
+
+#encrpyt
+
+@bp.get("/api/v1/diagnostics/encryption")
+@require_employee
+def encryption_diagnostic():
+    try:
+        from vrent_app.crypto import encrypt_value, decrypt_value
+
+        original = "VRENT-HSM-TEST-CUSTOMER-987654"
+        token = "vrent-hsm-test-token"
+
+        encrypted = encrypt_value(original, token)
+
+        record = {
+            "token": token,
+            **encrypted
+        }
+
+        decrypted = decrypt_value(record)
+
+        return jsonify({
+            "status": "success",
+            "data_encryption": encrypted["encryption_algorithm"],
+            "key_id": encrypted["key_id"],
+            "encryption_test": "passed",
+            "decryption_test": "passed",
+            "data_matches": original == decrypted
+        })
+
+    except Exception as e:
+        logging.exception("Encryption diagnostic failed")
+        return jsonify({
+            "status": "failed",
+            "error": type(e).__name__,
+            "detail": str(e)
+        }), 503
