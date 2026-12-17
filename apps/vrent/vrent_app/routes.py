@@ -1,3 +1,11 @@
+import os
+import logging
+from flask import (
+    Blueprint, request, jsonify, redirect,
+    url_for, session, render_template, flash
+)
+
+bp = Blueprint("vrent", __name__)
 @bp.get("/auth/employee/login")
 def employee_login():
     try:
