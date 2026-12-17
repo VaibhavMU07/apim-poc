@@ -173,15 +173,17 @@ def set_consent(token, enabled, vendor_id, actor="employee"):
 # ----------------------------- Customers ---------------------------------
 
 def add_customer(vendor_id, email, display_name, token):
-    """Store customer contact fields encrypted with the application's DEK/HSM flow."""
+    """Store encrypted customer profile in Cosmos DB."""
     from . import crypto
 
-profile = {
-    "token": str(token),
-    "email": str(email or "").strip(),
-    "display_name": str(display_name or "").strip(),
-}
-encrypted = crypto.encrypt_profile(profile)
+    profile = {
+        "token": str(token),
+        "email": str(email or "").strip(),
+        "display_name": str(display_name or "").strip(),
+    }
+
+    encrypted = crypto.encrypt_profile(profile)
+
     document = {
         "id": _new_id(),
         "vendor_id": str(vendor_id),
@@ -189,9 +191,17 @@ encrypted = crypto.encrypt_profile(profile)
         **encrypted,
         "created_at": _now(),
     }
+
     _customers().create_item(body=document)
     audit(vendor_id, "customer_profile_saved", token)
+
     return document["id"]
+
+
+
+
+
+
 
 
 # ------------------------------- Sales -----------------------------------
