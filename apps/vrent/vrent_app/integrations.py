@@ -3,16 +3,68 @@ import os, json, logging, time
 from functools import lru_cache
 log = logging.getLogger(__name__)
 
+
 @lru_cache(maxsize=1)
 def _cosmos_container():
     from azure.cosmos import CosmosClient
+
     endpoint = os.environ["COSMOS_ENDPOINT"]
     credential = os.getenv("COSMOS_KEY")
+
     if not credential:
-        raise RuntimeError("COSMOS_KEY is not configured; use a secret resource or configure supported Entra RBAC")
+        raise RuntimeError(
+            "COSMOS_KEY is not configured; use a secret resource or configure supported Entra RBAC"
+        )
+
     client = CosmosClient(endpoint, credential=credential)
-    db = client.get_database_client(os.getenv("COSMOS_DATABASE", "vrent"))
-    return db.get_container_client(os.getenv("COSMOS_CONTAINER", "token-vault"))
+    db = client.get_database_client(
+        os.getenv("COSMOS_DATABASE", "vrent")
+    )
+    return db.get_container_client(
+        os.getenv("COSMOS_CONTAINER", "token-vault")
+    )
+
+
+@lru_cache(maxsize=1)
+def _vendor_container():
+    from azure.cosmos import CosmosClient
+
+    endpoint = os.environ["COSMOS_ENDPOINT"]
+    credential = os.getenv("COSMOS_KEY")
+
+    if not credential:
+        raise RuntimeError("COSMOS_KEY is not configured")
+
+    client = CosmosClient(endpoint, credential=credential)
+    db = client.get_database_client(
+        os.getenv("COSMOS_DATABASE", "vrent")
+    )
+    return db.get_container_client(
+        os.getenv("COSMOS_VENDOR_CONTAINER", "vendors")
+    )
+
+
+def get_vendor_by_identity(tenant_id, oid):
+    query = """
+        SELECT TOP 1 * FROM c
+        WHERE c.tenant_id = @tenant_id
+        AND c.oid = @oid
+        AND c.active = true
+    """
+
+    rows = list(
+        _vendor_container().query_items(
+            query=query,
+            parameters=[
+                {"name": "@tenant_id", "value": tenant_id},
+                {"name": "@oid", "value": oid}
+            ],
+            enable_cross_partition_query=True
+        )
+    )
+
+    return rows[0] if rows else None
+
 
 def persist_vault(record):
     # Existing container is expected: database=vrent, container=token-vault, partition key=/vendor_id.
