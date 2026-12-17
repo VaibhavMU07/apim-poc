@@ -352,7 +352,7 @@ def _oidc_client(kind):
 def employee_login():
     try:
         flow = _oidc_client("employee").initiate_auth_code_flow(
-            scopes=["openid", "profile", "email"],
+            scopes=["email"],
             redirect_uri=os.getenv("ENTRA_REDIRECT_URI"),
         )
         if "auth_uri" not in flow:
@@ -399,7 +399,7 @@ def employee_callback():
 def vendor_oidc_login():
     try:
         flow = _oidc_client("vendor").initiate_auth_code_flow(
-            scopes=os.getenv("VENDOR_SCOPES", "openid profile email").split(),
+            scopes=["email"],
             redirect_uri=os.getenv("VENDOR_REDIRECT_URI"),
         )
         if "auth_uri" not in flow:
