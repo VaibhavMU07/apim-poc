@@ -176,17 +176,45 @@ def vendor_oidc_login():
         return redirect(flow["auth_uri"])
     except Exception as e: return jsonify(error="vendor OIDC is not configured",detail=type(e).__name__),503
 
+
 @bp.get("/auth/vendor/callback")
 def vendor_oidc_callback():
     try:
-        result=_oidc_client("vendor").acquire_token_by_auth_code_flow(session.pop("vendor_auth_flow"),request.args)
-        if "error" in result: return jsonify(error="vendor sign-in failed"),401
-        claims=result.get("id_token_claims",{}); claim=os.getenv("VENDOR_ID_CLAIM","extension_vendorId")
-        vendor=claims.get(claim)
-        if not vendor: return "Vendor identity claim missing. Configure the vendorId claim in the vendor identity token.",403
-        session.clear(); session["vendor_id"]=str(vendor); session["role"]="vendor"
+        flow = session.pop("vendor_auth_flow", None)
+        if not flow:
+            return "Vendor login session expired. Please sign in again.", 401
+
+        result = _oidc_client("vendor").acquire_token_by_auth_code_flow(
+            flow, request.args
+        )
+
+        if "error" in result:
+            return "Vendor sign-in failed.", 401
+
+        claims = result.get("id_token_claims", {})
+        guest_oid = claims.get("oid")
+        tenant_id = claims.get("tid")
+
+        expected_tenant = os.getenv("VENDOR_TENANT_ID")
+
+        if not guest_oid or tenant_id != expected_tenant:
+            return "Invalid vendor identity.", 403
+
+        # Resolve the guest identity against the approved server-side mapping.
+        vendor = store.get_vendor_by_identity(tenant_id, guest_oid)
+
+        if not vendor or not vendor.get("active"):
+            return "Vendor account is not registered or is inactive.", 403
+
+        session.clear()
+        session["vendor_id"] = vendor["vendor_id"]
+        session["role"] = "vendor"
+
         return redirect(url_for("vrent.vendor_portal"))
-    except Exception: return "Vendor sign-in callback failed.",401
+
+    except Exception:
+        return "Vendor sign-in callback failed.", 401
+
 
 @bp.get("/api/v1/health")
 def api_health():
