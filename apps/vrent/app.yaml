@@ -49,6 +49,14 @@ env:
     value: "token-vault"
   - name: COSMOS_VENDOR_CONTAINER
     value: "vendors"
+  - name: COSMOS_SALES_CONTAINER
+    value: "sales"
+  - name: COSMOS_CAMPAIGNS_CONTAINER
+    value: "campaigns"
+  - name: COSMOS_SENDS_CONTAINER
+    value: "sends"
+  - name: COSMOS_AUDIT_CONTAINER
+    value: "audit"
     
 
 
