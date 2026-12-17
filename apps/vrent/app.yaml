@@ -49,11 +49,6 @@ env:
     value: "token-vault"
 
 
-  # Event Hubs metadata events only; no PII or DEKs.
-  - name: EVENTHUB_CONNECTION_STRING
-    valueFrom: eventhub-connection-string
-  - name: EVENTHUB_NAME
-    value: "eh-poc-events"
 
   # Databricks Jobs: WorkspaceClient uses the Databricks App service-principal identity.
   - name: DATABRICKS_HOST
