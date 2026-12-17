@@ -5,6 +5,25 @@ log = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
+def _cosmos_container():
+    from azure.cosmos import CosmosClient
+
+    endpoint = os.environ["COSMOS_ENDPOINT"]
+    credential = os.getenv("COSMOS_KEY")
+
+    if not credential:
+        raise RuntimeError(
+            "COSMOS_KEY is not configured; use a secret resource or configure supported Entra RBAC"
+        )
+
+    client = CosmosClient(endpoint, credential=credential)
+    db = client.get_database_client(
+        os.getenv("COSMOS_DATABASE", "vrent")
+    )
+    return db.get_container_client(
+        os.getenv("COSMOS_CONTAINER", "token-vault")
+    )
+
 
 @lru_cache(maxsize=1)
 def _vendor_container():
@@ -20,7 +39,6 @@ def _vendor_container():
     db = client.get_database_client(
         os.getenv("COSMOS_DATABASE", "vrent")
     )
-
     return db.get_container_client(
         os.getenv("COSMOS_VENDOR_CONTAINER", "vendors")
     )
@@ -47,6 +65,85 @@ def get_vendor_by_identity(tenant_id, oid):
 
     return rows[0] if rows else None
 
+
+
+# Additional Cosmos containers created for the Vrent business records.
+def _container(name_env, default_name):
+    from azure.cosmos import CosmosClient
+    endpoint = os.environ["COSMOS_ENDPOINT"]
+    credential = os.getenv("COSMOS_KEY")
+    if not credential:
+        raise RuntimeError("COSMOS_KEY is not configured")
+    client = CosmosClient(endpoint, credential=credential)
+    db = client.get_database_client(os.getenv("COSMOS_DATABASE", "vrent"))
+    return db.get_container_client(os.getenv(name_env, default_name))
+
+
+def _sales_container(): return _container("COSMOS_SALES_CONTAINER", "sales")
+def _campaigns_container(): return _container("COSMOS_CAMPAIGNS_CONTAINER", "campaigns")
+def _sends_container(): return _container("COSMOS_SENDS_CONTAINER", "sends")
+def _audit_container(): return _container("COSMOS_AUDIT_CONTAINER", "audit")
+
+def _is_not_found(exc): return getattr(exc, "status_code", None) == 404
+
+def save_sale(record):
+    doc = dict(record); doc["id"] = str(doc["id"]); doc.setdefault("created_at", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    _sales_container().upsert_item(doc)
+    return True
+
+def list_sales(vendor_id=None, limit=500):
+    limit = max(1, min(int(limit), 1000))
+    if vendor_id:
+        query = f"SELECT TOP {limit} * FROM c WHERE c.vendor_id = @v ORDER BY c.created_at DESC"
+        params = [{"name": "@v", "value": vendor_id}]
+        rows = _sales_container().query_items(query=query, parameters=params, partition_key=vendor_id)
+    else:
+        query = f"SELECT TOP {limit} * FROM c ORDER BY c.created_at DESC"
+        rows = _sales_container().query_items(query=query, enable_cross_partition_query=True)
+    return list(rows)
+
+def save_campaign(record):
+    doc = dict(record); doc["id"] = str(doc["id"]); doc.setdefault("created_at", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    _campaigns_container().upsert_item(doc)
+    return True
+
+def get_campaign(campaign_id):
+    try: return _campaigns_container().read_item(item=str(campaign_id), partition_key=str(campaign_id))
+    except Exception as exc:
+        if _is_not_found(exc): return None
+        raise
+
+def list_campaigns(limit=500):
+    limit = max(1, min(int(limit), 1000))
+    return list(_campaigns_container().query_items(
+        query=f"SELECT TOP {limit} * FROM c ORDER BY c.created_at DESC",
+        enable_cross_partition_query=True))
+
+def add_send_record(record):
+    doc = dict(record); doc["id"] = str(doc["id"]); doc.setdefault("created_at", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    try:
+        _sends_container().create_item(doc)
+        return True
+    except Exception as exc:
+        if getattr(exc, "status_code", None) == 409: return False
+        raise
+
+def list_sends(limit=500):
+    limit = max(1, min(int(limit), 1000))
+    return list(_sends_container().query_items(
+        query=f"SELECT TOP {limit} * FROM c ORDER BY c.created_at DESC",
+        enable_cross_partition_query=True))
+
+def audit_record(record):
+    doc = dict(record); doc["id"] = str(doc["id"]); doc.setdefault("created_at", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    _audit_container().upsert_item(doc)
+    return True
+
+def list_audit(limit=200):
+    limit = max(1, min(int(limit), 1000))
+    return list(_audit_container().query_items(
+        query=f"SELECT TOP {limit} * FROM c ORDER BY c.created_at DESC",
+        enable_cross_partition_query=True))
 
 def persist_vault(record):
     # Existing container is expected: database=vrent, container=token-vault, partition key=/vendor_id.
