@@ -134,17 +134,32 @@ def employee_demo_login():
 def logout():session.clear();return redirect(url_for("vrent.index"))
 
 # OIDC login flows. Configure separate app registrations and redirect URIs in Entra.
+
 def _oidc_client(kind):
     import msal
-    prefix = "VENDOR" if kind == "vendor" else "ENTRA"
-    client_id=os.getenv(prefix+"_CLIENT_ID", "")
-    client_secret=os.getenv(prefix+"_CLIENT_SECRET", "")
-    authority=os.getenv(prefix+"_AUTHORITY", "")
-    if kind == "employee" and not authority:
-        tenant=os.getenv("ENTRA_TENANT_ID", "")
-        authority=f"https://login.microsoftonline.com/{tenant}" if tenant else ""
-    if not all((client_id,client_secret,authority)): raise RuntimeError(f"{prefix} OIDC settings are incomplete")
-    return msal.ConfidentialClientApplication(client_id,authority=authority,client_credential=client_secret)
+
+    if kind == "vendor":
+        client_id = os.getenv("VENDOR_CLIENT_ID", "").strip()
+        client_secret = os.getenv("VENDOR_CLIENT_SECRET", "").strip()
+        authority = os.getenv("VENDOR_AUTHORITY", "").strip()
+    else:
+        client_id = os.getenv("ENTRA_CLIENT_ID", "").strip()
+        client_secret = os.getenv("ENTRA_CLIENT_SECRET", "").strip()
+        tenant_id = os.getenv("ENTRA_TENANT_ID", "").strip()
+        authority = (
+            f"https://login.microsoftonline.com/{tenant_id}"
+            if tenant_id else ""
+        )
+
+    if not client_id or not client_secret or not authority:
+        raise ValueError(f"{kind} OIDC configuration is incomplete")
+
+    return msal.ConfidentialClientApplication(
+        client_id=client_id,
+        authority=authority,
+        client_credential=client_secret
+    )
+
 
 @bp.get("/auth/employee/login")
 def employee_login():
