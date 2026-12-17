@@ -48,19 +48,6 @@ env:
   - name: COSMOS_CONTAINER
     value: "token-vault"
 
-  # Azure Cache for Redis / Managed Redis TLS endpoint.
-  - name: REDIS_ENABLED
-    value: "true"
-  - name: REDIS_HOST
-    value: "redis-hsm-datasec-lab.centralindia.redis.azure.net"
-  - name: REDIS_PORT
-    value: "10000"
-  - name: REDIS_SSL
-    value: "true"
-  - name: REDIS_PASSWORD
-    valueFrom: redis-password
-  - name: REDIS_TTL_SECONDS
-    value: "120"
 
   # Event Hubs metadata events only; no PII or DEKs.
   - name: EVENTHUB_CONNECTION_STRING
