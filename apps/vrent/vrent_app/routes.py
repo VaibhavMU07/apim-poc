@@ -320,34 +320,59 @@ def api_ingestion():
     return jsonify(status="accepted" if job.get("submitted") else "not_submitted",job=job),202 if job.get("submitted") else 503
 
 #hsm
-@bp.get("/api/v1/diagnostics/hsm")
+@bp.get("/api/v1/diagnostics/hsm-wrap")
 @require_employee
-def hsm_diagnostic():
+def hsm_wrap_diagnostic():
     try:
-        from azure.identity import DefaultAzureCredential
-        from azure.keyvault.keys import KeyClient
         import os
+        import secrets
+        from flask import jsonify
+        from azure.identity import ClientSecretCredential
+        from azure.keyvault.keys import KeyClient
+        from azure.keyvault.keys.crypto import (
+            CryptographyClient,
+            KeyWrapAlgorithm
+        )
 
-        credential = DefaultAzureCredential()
+        credential = ClientSecretCredential(
+            os.environ["AZURE_TENANT_ID"],
+            os.environ["AZURE_CLIENT_ID"],
+            os.environ["AZURE_CLIENT_SECRET"]
+        )
 
         client = KeyClient(
             vault_url=os.environ["MANAGED_HSM_URL"],
             credential=credential
         )
 
-        key = client.get_key(
-            os.environ["MANAGED_HSM_KEY_NAME"]
+        key = client.get_key("vrent-dek-rsa-key")
+
+        crypto = CryptographyClient(key, credential)
+
+        original_dek = secrets.token_bytes(32)
+
+        wrapped = crypto.wrap_key(
+            KeyWrapAlgorithm.rsa_oaep_256,
+            original_dek
+        )
+
+        unwrapped = crypto.unwrap_key(
+            KeyWrapAlgorithm.rsa_oaep_256,
+            wrapped.encrypted_key
         )
 
         return jsonify({
             "status": "success",
-            "hsm_access": "connected",
             "key_name": key.name,
-            "key_type": key.key_type
+            "key_type": key.key_type,
+            "algorithm": "RSA-OAEP-256",
+            "dek_size": len(original_dek),
+            "wrap_unwrap": "passed",
+            "data_matches": original_dek == unwrapped.key
         })
 
     except Exception as e:
-        logging.exception("HSM diagnostic failed")
+        logging.exception("HSM wrap/unwrap diagnostic failed")
         return jsonify({
             "status": "failed",
             "error": type(e).__name__,
