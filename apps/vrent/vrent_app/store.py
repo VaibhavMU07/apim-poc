@@ -176,11 +176,12 @@ def add_customer(vendor_id, email, display_name, token):
     """Store customer contact fields encrypted with the application's DEK/HSM flow."""
     from . import crypto
 
-    profile = {
-        "email": str(email or "").strip(),
-        "display_name": str(display_name or "").strip(),
-    }
-    encrypted = crypto.encrypt_profile(profile, token)
+profile = {
+    "token": str(token),
+    "email": str(email or "").strip(),
+    "display_name": str(display_name or "").strip(),
+}
+encrypted = crypto.encrypt_profile(profile)
     document = {
         "id": _new_id(),
         "vendor_id": str(vendor_id),
