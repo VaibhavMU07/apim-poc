@@ -231,8 +231,17 @@ def create_campaign(record):
 
 def add_send(campaign_id, token, status="mock_sent"):
     if _azure_mode():
-        vault_record = next((r for r in all_vault() if r.get("token") == token), None)
-        if not vault_record: raise ValueError("Vault record not found for campaign send")
+        # Tokens are globally unique. Query by token across the vault container
+        # instead of loading every vault record into application memory.
+        vault_container = _container(os.getenv("COSMOS_CONTAINER", "token-vault"))
+        matches = vault_container.query_items(
+            query="SELECT TOP 1 c.vendor_id FROM c WHERE c.token = @token",
+            parameters=[{"name": "@token", "value": token}],
+            enable_cross_partition_query=True,
+        )
+        vault_record = next(iter(matches), None)
+        if not vault_record or not vault_record.get("vendor_id"):
+            raise ValueError("Vault record not found for campaign send")
         vendor_id = vault_record["vendor_id"]
         doc = {"id": str(uuid.uuid4()), "campaign_id": str(campaign_id), "vendor_id": vendor_id,
                "token": token, "status": status, "destination_masked": "",
