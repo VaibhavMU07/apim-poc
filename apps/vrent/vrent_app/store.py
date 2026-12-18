@@ -285,12 +285,67 @@ def eligible(basis, rule, threshold):
     return output
 
 
+
+def campaign_candidates(basis, rule, threshold):
+    """Return purchase-linked tokens with consent and rule eligibility."""
+    spend_by_token = {}
+    for sale in sales():
+        token = sale.get("token")
+        if not token:
+            continue
+        amount = float(sale.get("total", 0) or 0)
+        totals = spend_by_token.setdefault(token, {"total": 0.0, "maxbill": 0.0})
+        totals["total"] += amount
+        totals["maxbill"] = max(totals["maxbill"], amount)
+
+    vault_by_token = {
+        row.get("token"): row
+        for row in all_vault()
+        if row.get("token")
+    }
+    threshold = float(threshold)
+    output = []
+    for token, amounts in spend_by_token.items():
+        record = vault_by_token.get(token)
+        if not record:
+            continue
+        value = amounts["maxbill"] if basis == "single" else amounts["total"]
+        matches = (
+            value == threshold if rule == "eq"
+            else value >= threshold if rule == "ge"
+            else value > threshold
+        )
+        consent = record.get("consent") is True or record.get("consent") == 1
+        output.append({
+            "token": token,
+            "vendor_id": record.get("vendor_id", ""),
+            "spend": amounts["total"],
+            "basis_amount": value,
+            "consent": consent,
+            "eligible": bool(matches and consent),
+        })
+    return sorted(output, key=lambda row: row["token"])
+
 def add_send(campaign_id, token, status="mock_sent"):
     vault_record = get_vault_by_token(token)
     if not vault_record:
         raise ValueError("Vault record not found for campaign send.")
+    if not (vault_record.get("consent") is True or vault_record.get("consent") == 1):
+        raise ValueError("Customer consent is not active; campaign send blocked.")
 
     vendor_id = vault_record["vendor_id"]
+    existing = _query(
+        _sends(),
+        "SELECT TOP 1 c.id FROM c WHERE c.campaign_id = @campaign AND c.token = @token",
+        [
+            {"name": "@campaign", "value": str(campaign_id)},
+            {"name": "@token", "value": str(token)},
+        ],
+        limit=1,
+    )
+    if existing:
+        return False
+
     document = {
         "id": _new_id(),
         "campaign_id": str(campaign_id),
