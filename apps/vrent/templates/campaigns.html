@@ -1,1 +1,111 @@
-{% extends "base.html" %}{% set title="Campaigns" %}{% block content %}<div class="pagehead"><div class="eyebrow">INTERNAL MARKETING</div><h1>Campaign studio</h1><p>Build audiences using token-linked purchase activity and explicit promotional consent.</p></div><div class="twocol"><section class="panel"><div class="eyebrow">CAMPAIGN BUILDER</div><h2>Audience rules</h2><form method="post"><label>Campaign name<input name="name" required value="Festive rewards"></label><label>Purchase rule<select name="basis"><option value="single">Any single bill</option><option value="total">Total across all bills</option></select></label><label>Amount condition<select name="rule"><option value="eq">Exactly</option><option value="ge">At least</option><option value="gt">More than</option></select></label><label>Spend threshold (₹)<input type="number" name="threshold" min="1" value="25000" required></label><label>Offer<select name="offer"><option>10%</option><option>15%</option><option>20%</option></select></label><label>Notification channel<select name="channel"><option value="mock">Mock delivery (safe lab)</option><option value="email">Email (requires SMTP)</option><option value="whatsapp">WhatsApp (requires Meta API)</option></select></label><button class="btn primary">Evaluate & process campaign</button></form><div class="notice">Actual email/WhatsApp delivery requires provider credentials, approved templates/consent and compliance checks. Until configured, delivery is mock only.</div></section><section class="panel"><div class="eyebrow">PROCESSING DESIGN</div><h2>Campaign execution</h2><ol class="steps"><li>Databricks segments eligible token IDs.</li><li>Consent is checked before any contact retrieval.</li><li>Backend resolves contact only for an authorized delivery.</li><li>Provider response and campaign status are audited.</li><li>Unique campaign + token constraint prevents duplicate sends.</li></ol></section></div><div class="sectionhead"><h2>Campaign history</h2></div><div class="tablewrap"><table><thead><tr><th>Campaign</th><th>Audience rule</th><th>Offer</th><th>Channel</th><th>Status</th><th>Sent</th></tr></thead><tbody>{% for c in campaigns %}<tr><td>{{c.name}}</td><td>{{c.basis}} · {{c.rule}} ₹{{c.threshold}}</td><td>{{c.offer}}</td><td>{{c.channel}}</td><td>{{c.status}}</td><td>{{c.sent_count}}</td></tr>{% else %}<tr><td colspan="6" class="empty">No campaigns yet.</td></tr>{% endfor %}</tbody></table></div><div class="sectionhead"><h2>Delivery history</h2></div><div class="tablewrap"><table><thead><tr><th>Campaign</th><th>Token</th><th>Status</th><th>Time</th></tr></thead><tbody>{% for h in history %}<tr><td>{{h.name}}</td><td class="mono">{{h.token}}</td><td>{{h.status}}</td><td>{{h.created_at}}</td></tr>{% else %}<tr><td colspan="4" class="empty">No sends.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}
+{% extends "base.html" %}
+{% set title="Campaigns" %}
+{% block content %}
+<div class="pagehead">
+  <div class="eyebrow">INTERNAL MARKETING</div>
+  <h1>Campaign studio</h1>
+  <p>Build audiences using token-linked purchase activity and explicit promotional consent.</p>
+</div>
+
+<section class="panel">
+  <div class="eyebrow">CAMPAIGN BUILDER</div>
+  <h2>1. Campaign details and audience rules</h2>
+  <form method="post" id="campaign-form">
+    <label>Campaign name
+      <input name="name" required value="Festive rewards">
+    </label>
+    <div class="twocol">
+      <label>Purchase rule
+        <select name="basis">
+          <option value="single" {% if selected_basis == 'single' %}selected{% endif %}>Any single bill</option>
+          <option value="total" {% if selected_basis == 'total' %}selected{% endif %}>Total across all bills</option>
+        </select>
+      </label>
+      <label>Amount condition
+        <select name="rule">
+          <option value="eq" {% if selected_rule == 'eq' %}selected{% endif %}>Exactly</option>
+          <option value="ge" {% if selected_rule == 'ge' %}selected{% endif %}>At least</option>
+          <option value="gt" {% if selected_rule == 'gt' %}selected{% endif %}>More than</option>
+        </select>
+      </label>
+    </div>
+    <label>Spend threshold (₹)
+      <input type="number" name="threshold" min="1" step="0.01" value="{{ selected_threshold|int }}" required>
+    </label>
+    <div class="twocol">
+      <label>Offer
+        <select name="offer">
+          <option>10%</option><option>15%</option><option>20%</option>
+        </select>
+      </label>
+      <label>Notification channel
+        <select name="channel">
+          <option value="mock">Mock delivery (safe lab)</option>
+          <option value="email">Email (provider not configured)</option>
+          <option value="whatsapp">WhatsApp (provider not configured)</option>
+        </select>
+      </label>
+    </div>
+    <button class="btn" type="submit" formmethod="get" formaction="{{ url_for('vrent.campaigns_page') }}">Preview audience</button>
+
+    <div class="sectionhead"><h2>2. Select customers</h2></div>
+    <p class="muted">Only customers who match the purchase rule and have promotional consent can be selected. Tokens are shown instead of plaintext contact details.</p>
+    <div class="notice">
+      {{ candidates|selectattr('eligible')|list|length }} eligible ·
+      {{ candidates|length }} customers with purchase records ·
+      {{ candidates|rejectattr('consent')|list|length }} without consent or not eligible
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>Select</th><th>Customer token</th><th>Vendor</th><th>Total spend</th><th>Rule amount</th><th>Consent</th><th>Eligibility</th></tr>
+        </thead>
+        <tbody>
+        {% for c in candidates %}
+          <tr>
+            <td>
+              {% if c.eligible %}
+                <input type="checkbox" name="selected_tokens" value="{{ c.token }}" checked>
+              {% else %}
+                <input type="checkbox" disabled>
+              {% endif %}
+            </td>
+            <td class="mono">{{ c.token }}</td>
+            <td>{{ c.vendor_id }}</td>
+            <td>₹{{ "%.2f"|format(c.spend) }}</td>
+            <td>₹{{ "%.2f"|format(c.basis_amount) }}</td>
+            <td>{{ "Granted" if c.consent else "Not granted" }}</td>
+            <td>{{ "Eligible" if c.eligible else ("Purchase rule not met" if c.consent else "Consent required") }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="empty">No purchase records found. Record sales against customer tokens first.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">Eligible customers are preselected. Untick any customer you do not want to include.</p>
+    <button class="btn primary" type="submit">Process selected customers</button>
+  </form>
+</section>
+
+<div class="sectionhead"><h2>Campaign history</h2></div>
+<div class="tablewrap">
+<table><thead><tr><th>Campaign</th><th>Audience rule</th><th>Offer</th><th>Channel</th><th>Status</th><th>Sent</th></tr></thead>
+<tbody>
+{% for c in campaigns %}
+<tr><td>{{ c.name }}</td><td>{{ c.basis }} · {{ c.rule }} ₹{{ c.threshold }}</td><td>{{ c.offer }}</td><td>{{ c.channel }}</td><td>{{ c.status }}</td><td>{{ c.sent_count }}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">No campaigns yet.</td></tr>{% endfor %}
+</tbody></table>
+</div>
+
+<div class="sectionhead"><h2>Delivery history</h2></div>
+<div class="tablewrap">
+<table><thead><tr><th>Campaign</th><th>Token</th><th>Status</th><th>Time</th></tr></thead>
+<tbody>
+{% for h in history %}
+<tr><td>{{ h.name }}</td><td class="mono">{{ h.token }}</td><td>{{ h.status }}</td><td>{{ h.created_at }}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">No sends.</td></tr>{% endfor %}
+</tbody></table>
+</div>
+<div class="notice">Delivery is currently recorded as mock only. Real email, WhatsApp or SMS delivery is not enabled by this update.</div>
+{% endblock %}
