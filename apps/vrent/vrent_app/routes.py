@@ -85,6 +85,9 @@ def api_health():
 
 # ------------------------- Vendor browser portal -------------------------
 
+
+# ------------------------- Vendor browser portal -------------------------
+
 @bp.get("/vendor/login")
 def vendor_login():
     return render_template("vendor_login.html")
@@ -103,38 +106,60 @@ def vendor_login_post():
     session.clear()
     session["vendor_id"] = vendor
     session["role"] = "vendor"
-    flash("Demo vendor session started. Do not use demo login in production.", "info")
+
+    flash(
+        "Demo vendor session started. Do not use demo login in production.",
+        "info",
+    )
     return redirect(url_for("vrent.vendor_portal"))
 
 
 @bp.get("/vendor")
 @require_vendor_portal
 def vendor_portal():
-    return render_template("vendor.html")
+    vendor = session.get("vendor_id")
+
+    # Show only tokens belonging to the authenticated vendor.
+    tokens = [
+        row for row in store.all_vault()
+        if row.get("vendor_id") == vendor
+    ]
+
+    return render_template(
+        "vendor.html",
+        tokens=tokens,
+    )
 
 
 @bp.post("/vendor/tokenize")
 @require_vendor_portal
 def vendor_tokenize_form():
     vendor = session.get("vendor_id")
-    mobile = "".join(c for c in request.form.get("mobile", "") if c.isdigit())[-10:]
+    mobile = "".join(
+        c for c in request.form.get("mobile", "") if c.isdigit()
+    )[-10:]
+
     if not vendor or len(mobile) != 10:
         flash("Enter a valid 10-digit mobile number.", "danger")
         return redirect(url_for("vrent.vendor_portal"))
 
     consent = request.form.get("consent") == "yes"
+
     record, reused = save_token(vendor, mobile, consent)
+
     store.add_customer(
         vendor,
         request.form.get("email", "").strip(),
         request.form.get("display_name", "").strip(),
         record["token"],
     )
+
     flash(
         ("Existing token reused: " if reused else "New token created: ")
         + record["token"],
         "success",
     )
+
     return redirect(url_for("vrent.vendor_portal"))
 
 
@@ -142,21 +167,27 @@ def vendor_tokenize_form():
 @require_vendor_portal
 def vendor_upload():
     uploaded = request.files.get("file")
+
     if not uploaded or not uploaded.filename:
         flash("Choose a CSV file.", "danger")
         return redirect(url_for("vrent.vendor_portal"))
 
     vendor = session.get("vendor_id")
     accepted = rejected = created = reused_count = 0
+
     try:
         raw_text = uploaded.stream.read().decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(raw_text))
+
         if not reader.fieldnames:
             raise ValueError("CSV must contain a header row.")
 
         for row in reader:
             mobile_raw = row.get("mobile") or row.get("phone") or ""
-            mobile = "".join(c for c in str(mobile_raw) if c.isdigit())[-10:]
+            mobile = "".join(
+                c for c in str(mobile_raw) if c.isdigit()
+            )[-10:]
+
             if len(mobile) != 10:
                 rejected += 1
                 continue
@@ -164,13 +195,20 @@ def vendor_upload():
             consent = str(row.get("consent", "")).strip().lower() in {
                 "yes", "true", "1", "y"
             }
+
             record, reused = save_token(vendor, mobile, consent)
+
             store.add_customer(
                 vendor,
                 str(row.get("email", "")).strip(),
-                str(row.get("display_name") or row.get("name") or "").strip(),
+                str(
+                    row.get("display_name")
+                    or row.get("name")
+                    or ""
+                ).strip(),
                 record["token"],
             )
+
             accepted += 1
             reused_count += int(reused)
             created += int(not reused)
@@ -185,19 +223,111 @@ def vendor_upload():
             logging.exception("Bulk upload event publication failed")
 
         store.audit(vendor, "bulk_upload_completed", details={
-            "accepted": accepted, "rejected": rejected,
-            "created": created, "reused": reused_count,
+            "accepted": accepted,
+            "rejected": rejected,
+            "created": created,
+            "reused": reused_count,
         })
+
         flash(
             f"CSV processed: {accepted} accepted, {rejected} rejected "
             f"({created} new, {reused_count} reused).",
             "success",
         )
+
     except (UnicodeDecodeError, csv.Error, ValueError) as exc:
         flash(f"CSV processing failed: {exc}", "danger")
+
     except Exception:
         logging.exception("Vendor bulk upload failed")
         flash("Bulk upload failed. Check application logs.", "danger")
+
+    return redirect(url_for("vrent.vendor_portal"))
+
+
+@bp.post("/vendor/purchase")
+@require_vendor_portal
+def vendor_purchase():
+    vendor = session.get("vendor_id")
+
+    token = request.form.get("token", "").strip()
+    store_name = request.form.get("store", "").strip()
+    product = request.form.get("product", "").strip()
+
+    try:
+        quantity = int(request.form.get("quantity", "1"))
+        unit_price = float(request.form.get("unit_price", "0"))
+    except (TypeError, ValueError):
+        flash("Invalid quantity or unit price.", "danger")
+        return redirect(url_for("vrent.vendor_portal"))
+
+    if not token or not store_name or not product:
+        flash("Complete all purchase fields.", "danger")
+        return redirect(url_for("vrent.vendor_portal"))
+
+    if quantity < 1 or quantity > 100 or unit_price <= 0:
+        flash("Enter a valid quantity and unit price.", "danger")
+        return redirect(url_for("vrent.vendor_portal"))
+
+    # Verify that the token belongs to this authenticated vendor.
+    record = store.get_vault(token, vendor)
+
+    if not record:
+        flash(
+            "Customer token not found for this vendor.",
+            "danger",
+        )
+        return redirect(url_for("vrent.vendor_portal"))
+
+    total = round(quantity * unit_price, 2)
+
+    try:
+        sale_id = store.add_sale({
+            "token": record["token"],
+            "vendor_id": vendor,
+            "store": store_name[:128],
+            "product": product[:256],
+            "qty": quantity,
+            "unit_price": unit_price,
+            "total": total,
+        })
+
+        try:
+            publish_event("purchase.recorded", {
+                "vendor_id": vendor,
+                "token": record["token"],
+                "sale_id": sale_id,
+                "total": total,
+            })
+        except Exception:
+            logging.exception("Purchase event publication failed")
+            store.audit(
+                vendor,
+                "eventhub_publish_failed",
+                record["token"],
+                {"event": "purchase.recorded"},
+            )
+
+        store.audit(
+            vendor,
+            "purchase_recorded",
+            record["token"],
+            {
+                "sale_id": sale_id,
+                "product": product[:256],
+                "quantity": quantity,
+                "total": total,
+            },
+        )
+
+        flash(
+            f"Purchase saved successfully. Total: ₹{total:.2f}",
+            "success",
+        )
+
+    except Exception:
+        logging.exception("Vendor purchase recording failed")
+        flash("Purchase could not be saved. Check application logs.", "danger")
 
     return redirect(url_for("vrent.vendor_portal"))
 
