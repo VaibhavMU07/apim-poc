@@ -256,27 +256,49 @@ def campaigns_page():
                 "channel": request.form.get("channel", "mock"),
             }
             if campaign["basis"] not in {"single", "total"}:
-                raise ValueError("Invalid campaign basis.")
+                raise ValueError("Invalid purchase rule.")
             if campaign["rule"] not in {"eq", "ge", "gt"}:
-                raise ValueError("Invalid campaign rule.")
+                raise ValueError("Invalid amount condition.")
+            if campaign["threshold"] <= 0:
+                raise ValueError("Spend threshold must be positive.")
+
+            candidates = store.campaign_candidates(
+                campaign["basis"], campaign["rule"], campaign["threshold"]
+            )
+            eligible_tokens = {
+                row["token"] for row in candidates if row["eligible"]
+            }
+            selected_tokens = set(request.form.getlist("selected_tokens"))
+            if not selected_tokens:
+                raise ValueError("Select at least one eligible customer.")
+            if not selected_tokens.issubset(eligible_tokens):
+                raise ValueError(
+                    "Selection contains an ineligible customer or a customer without consent. Refresh the audience and try again."
+                )
+
             campaign_id = store.create_campaign(campaign)
             job = submit_databricks_job(
                 os.getenv("DATABRICKS_CAMPAIGN_JOB_ID"),
                 {"campaign_id": campaign_id},
             )
-            audience = store.eligible(
-                campaign["basis"], campaign["rule"], campaign["threshold"]
-            )
             sent = 0
-            for item in audience:
-                if store.add_send(campaign_id, item["token"]):
+            for token in sorted(selected_tokens):
+                if store.add_send(campaign_id, token):
                     sent += 1
-                    # Actual delivery requires a configured contact-resolution provider.
+                    # Mock only. Real provider delivery is not configured yet.
                     send_notification("mock", "", "Vrent offer " + campaign["offer"])
+
             store.finish_campaign(campaign_id, sent)
-            store.audit(session.get("user", "employee"), "campaign_processed",
-                        details={"campaign_id": campaign_id, "sent": sent,
-                                 "job_submitted": bool(job.get("submitted"))})
+            store.audit(
+                session.get("user", "employee"),
+                "campaign_processed",
+                details={
+                    "campaign_id": campaign_id,
+                    "selected": len(selected_tokens),
+                    "sent": sent,
+                    "job_submitted": bool(job.get("submitted")),
+                },
+            )
             flash(
                 f"Campaign completed. {sent} mock notifications recorded. "
                 f"Databricks job submitted: {bool(job.get('submitted'))}.",
@@ -289,12 +311,25 @@ def campaigns_page():
             flash("Campaign processing failed. Check application logs.", "danger")
         return redirect(url_for("vrent.campaigns_page"))
 
+    basis = request.args.get("basis", "single")
+    rule = request.args.get("rule", "ge")
+    try:
+        threshold = float(request.args.get("threshold", "25000"))
+        if basis not in {"single", "total"} or rule not in {"eq", "ge", "gt"} or threshold <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        basis, rule, threshold = "single", "ge", 25000.0
+
+    candidates = store.campaign_candidates(basis, rule, threshold)
     return render_template(
         "campaigns.html",
         campaigns=store.campaigns(),
         history=store.send_history(),
+        candidates=candidates,
+        selected_basis=basis,
+        selected_rule=rule,
+        selected_threshold=threshold,
     )
-
 
 @bp.post("/consent/<token>")
 @require_employee
