@@ -1,4 +1,96 @@
-{% extends "base.html" %}{% set title="Vendor workspace" %}{% block content %}<div class="pagehead"><div class="eyebrow">EXTERNAL ACCESS</div><h1>Vendor workspace</h1><p>Submit customer records securely, upload files and review your processing activity.</p></div>
-<div class="twocol"><section class="panel" id="tokenize"><div class="eyebrow">01 · SINGLE RECORD</div><h2>Tokenize a customer</h2><form method="post" action="/vendor/tokenize"><label>Customer name<input name="display_name" placeholder="Demo customer"></label><label>Email address<input name="email" type="email" placeholder="customer@example.test"></label><label>Mobile number<input name="mobile" required placeholder="10-digit fictional number"></label><label class="check"><input type="checkbox" name="consent" value="yes"> Customer consents to promotional messages</label><button class="btn primary">Create / reuse token</button></form></section>
-<section class="panel" id="bulk"><div class="eyebrow">02 · BULK FILE</div><h2>Upload customer CSV</h2><p>Expected columns: <code>mobile</code>, optional <code>consent</code>, <code>email</code>, <code>display_name</code>.</p><form method="post" action="/vendor/upload" enctype="multipart/form-data"><label>CSV file<input type="file" name="file" accept=".csv" required></label><button class="btn primary">Process upload</button></form><div class="notice">Your file will be validated and processed. This development environment accepts synthetic test data only.</div></section></div>
+
+{% extends "base.html" %}
+{% set title="Vendor workspace" %}
+{% block content %}
+
+<div class="pagehead">
+  <div class="eyebrow">EXTERNAL ACCESS</div>
+  <h1>Vendor workspace</h1>
+  <p>Securely tokenize customers, upload records and record purchases.</p>
+</div>
+
+<div class="twocol">
+  <section class="panel" id="tokenize">
+    <div class="eyebrow">01 · SINGLE RECORD</div>
+    <h2>Tokenize a customer</h2>
+    <form method="post" action="/vendor/tokenize">
+      <label>Customer name
+        <input name="display_name" placeholder="Demo customer">
+      </label>
+      <label>Email address
+        <input name="email" type="email" placeholder="customer@example.test">
+      </label>
+      <label>Mobile number
+        <input name="mobile" required placeholder="10-digit fictional number">
+      </label>
+      <label class="check">
+        <input type="checkbox" name="consent" value="yes">
+        Customer consents to promotional messages
+      </label>
+      <button class="btn primary">Create / reuse token</button>
+    </form>
+  </section>
+
+  <section class="panel" id="bulk">
+    <div class="eyebrow">02 · BULK FILE</div>
+    <h2>Upload customer CSV</h2>
+    <p>Expected columns: <code>mobile</code>, optional <code>consent</code>, <code>email</code>, <code>display_name</code>.</p>
+    <form method="post" action="/vendor/upload" enctype="multipart/form-data">
+      <label>CSV file
+        <input type="file" name="file" accept=".csv" required>
+      </label>
+      <button class="btn primary">Process upload</button>
+    </form>
+    <div class="notice">Synthetic test data only in this development environment.</div>
+  </section>
+</div>
+
+<div class="sectionhead">
+  <h2>03 · Record customer purchase</h2>
+</div>
+
+<section class="panel">
+  <p>Select an existing customer token and record the purchase.</p>
+
+  {% if tokens %}
+  <form method="post" action="/vendor/purchase">
+    <label>Customer token
+      <select name="token" required>
+        <option value="">Select customer token</option>
+        {% for item in tokens %}
+        <option value="{{ item.token }}">{{ item.token }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label>Store name
+      <input name="store" required placeholder="Chennai Store">
+    </label>
+
+    <label>Product name
+      <input name="product" required placeholder="Shirt">
+    </label>
+
+    <label>Quantity
+      <input name="quantity" type="number" min="1" max="100" value="1" required>
+    </label>
+
+    <label>Unit price (₹)
+      <input name="unit_price" type="number" min="0.01" step="0.01" required placeholder="1000">
+    </label>
+
+    <button class="btn primary">Save purchase</button>
+  </form>
+  {% else %}
+  <div class="notice">
+    No customer tokens available. Tokenize a customer or upload a CSV first.
+  </div>
+  {% endif %}
+</section>
+
+<div class="notice">
+  Customer contact details are not displayed in the purchase form.
+  Purchase records are linked using customer tokens.
+</div>
+
 {% endblock %}
